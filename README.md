@@ -15,7 +15,7 @@
 
 它是插件，不是补丁：不改 Hermes 源码，不重打包 exe；也不给 agent 注册工具、不往对话里塞提示词，所以用起来不会额外花 token。
 
-技术上分两半：后端一个 FastAPI router（挂在 `/api/plugins/wallpaper-engine/`）加一个只监听 `127.0.0.1` 的媒体服务；前端是 `desktop/src/` 下六个 js 片段拼成的单文件 `desktop/plugin.js`。
+技术上分两半：后端一个 FastAPI router（挂在 `/api/plugins/wallpaper-engine/`）加一个只监听 `127.0.0.1` 的媒体服务；前端是 `desktop/src/` 下七个 js 片段拼成的单文件 `desktop/plugin.js`。
 
 ## 目录
 
@@ -26,8 +26,8 @@
 ## 能做什么
 
 - **真壁纸，不是静态图**：视频、图片、Scene（WebGL 实时渲染）、Web（作者自己的网页）四类都能上屏。
-- **液态玻璃**：外壳（左侧栏等外围）、卡片（对话区与页面）、浮层（设置/定时任务）三档浓度独立，壁纸始终透在下面。
-- **界面卡片化**：对话区、技能与工具、消息平台、设置与定时任务统一成同一张圆角玻璃卡；一个开关全部收起。
+- **统一磨砂**：一层按「磨砂浓度」调的磨砂垫底，壁纸始终透在下面；只调浓淡，不碰模糊。
+- **壁纸主题色**：从当前壁纸提取配色，改掉 Hermes Desktop 的强调色（宿主 SDK `setAccentOverride` + Portal 壳四个 `--portal-raw-accent*`）；开关开着时换壁纸自动重提。
 - **壁纸库**：扫描本机 Steam 库，按类型/分级过滤、搜索、一键切换，支持手动追加库目录。
 - **自动轮换**：按间隔换壁纸，可洗牌。
 - **不占 token**：全部设置与壁纸状态都在宿主端，agent 看不到也不需要看。
@@ -69,7 +69,7 @@ cd <HERMES_HOME>/plugins/wallpaper-engine
 python desktop/build.py
 ```
 
-- 期望输出：`built: ... from 6 file(s), 333377 bytes` + `sha256: 66383cd3…`。
+- 期望输出：`built: ... from 7 file(s), 363715 bytes` + `sha256: 59eeda74…`。
 - 若你改过 `desktop/src/*.js`，这一步必跑；产物变了就说明源码真的生效了。
 - `build.py` 只用标准库，任何 Python 3 都能跑（本机用 3.12.10 实测；更早版本未实测）。
 
@@ -159,20 +159,19 @@ hermes dashboard --status      # 记住 PID
 
 ## 使用
 
-**两个入口**：左侧栏「壁纸引擎」一行（和「技能与工具」「消息平台」并列），或者工作区标签条里的「壁纸引擎」标签。侧栏那行点下去会把这个标签顶到前面，不会顶掉你正在看的对话。
+**入口**：左侧栏「壁纸引擎」一行，或者 Settings ▸ Plugins → 插件列表里的「壁纸引擎」（`ctx.registerSettingsPage` 注册的原生插件设置页）。侧栏那行只做快捷入口：`sidebar.nav` 的 path 直接指向 `/settings?tab=plugins&plugin=wallpaper-engine%3Apage`，点下去打开的是原生插件设置页，不占工作区标签。宿主没有 `registerSettingsPage` 时会退回「工作区窗格 + 路由转交」的老入口。
 
-面板共 20 行设置，每行后面都有括号说明它管什么：
+面板共 17 行设置，每行后面都有括号说明它管什么：
 
 | 分组 | 设置 |
 |------|------|
-| 开关 | 启用壁纸 · 界面卡片化 |
-| 壁纸 | 当前壁纸 · 壁纸库（打开选择器） |
-| 玻璃 | 外壳浓度 · 卡片玻璃 · 浮层透明度 |
-| 画面 | 壁纸模糊 · 亮度 · 对比度 · 饱和度 · 壁纸不透明度 · 暗膜 |
+| 开关 | 启用壁纸 |
+| 壁纸 | 当前壁纸 · 壁纸库（打开选择器）· 壁纸主题色（开关 + 色块 + 从壁纸提取） |
+| 画面 | 磨砂浓度 · 壁纸模糊 · 亮度 · 对比度 · 饱和度 · 壁纸不透明度 |
 | 播放 | 填充方式 · 转场 · 场景实时渲染（+帧率）· 后台暂停 |
 | 其它 | 轮换（开关+间隔）· 壁纸库扫描 · 诊断信息 |
 
-三档玻璃的分工：**外壳浓度**管左侧栏和外围，**卡片玻璃**管对话卡与页面卡，**浮层透明度**管设置 / 定时任务这类浮层——因为浮层要压住背后的页面，不能和卡片共用一个值。
+**壁纸主题色**：点「从壁纸提取」会 `GET /theme`（后端读当前壁纸的 preview 图，没有就退回 `project.json` 的 schemeColor）拿到 accent，写进 `themeSeed`；开关开着时换壁纸会自动重提一次。它只改 Hermes Desktop 的**强调色**：优先调用宿主 SDK 的 `setAccentOverride(hex)`（和强调色选择器走同一条主题重染路径）；同时把 Portal 壳（`data-shell='portal'`）的四个原始变量 `--portal-raw-accent` / `-on` / `-ink-light` / `-ink-dark` 写成调过明暗/墨色的 seed，供新版界面读取；宿主没有 SDK 动词时才退回直写 `--ui-accent`、`--ui-accent-secondary`、`--theme-primary`、`--theme-midground`。玻璃/蒙层/壁纸底色一律不动。关掉开关或卸载插件会 `setAccentOverride(null)` 并按快照还原所有内联变量。
 
 滑块拖动时只改本地预览，松手（`pointerup`）才写一次后端，避免每帧一次 PUT。
 
@@ -183,6 +182,7 @@ hermes dashboard --status      # 记住 PID
 - `version`：文档版本，当前 **2**（v1 会自动升级，旧键名有别名映射）
 - `currentId`：当前壁纸 id（路径哈希；无法映射的旧 id 会被清空并要求重新选择）
 - `settings`：全部设置项，写入口是 `PUT /config` 的 JSON Merge Patch
+- `settings.wallpaperTheme`：壁纸主题色开关（bool，默认 `false`）；`settings.themeSeed`：最近一次提取到的 `#rrggbb` 颜色（默认 `""`，非法值保留旧值并给 `clamped` 回执）
 
 几个容易踩的约定：
 
@@ -232,11 +232,12 @@ plugins/wallpaper-engine/
 │   ├── __init__.py
 │   ├── plugin_api.py         ← FastAPI router（/status /library GET|PUT /config）+ import 期启动媒体服务
 │   ├── scan.py               ← Steam 库发现 + project.json 解析 + 类型分类（kind）
+│   ├── theme.py              ← 壁纸主题色提取（Pillow 读 preview → 调色板 / accent / tint；无 Pillow 退回 schemeColor）
 │   ├── media_server.py       ← 127.0.0.1 媒体服务（/m /s /gl /health），Range、路径围栏、HTML shim 注入
 │   └── config.py             ← data/config.json 配置文档：默认值、clamp、Merge Patch、原子写、损坏备份
 ├── desktop/                  ← 桌面端（ESM，单文件产物）
 │   ├── build.py              ← 构建脚本：src/*.js → plugin.js（确定性、规则校验）
-│   ├── src/                  ← 构建输入（6 个片段，见 §1.3）
+│   ├── src/                  ← 构建输入（7 个片段，见 §1.3）
 │   └── plugin.js             ← 构建产物（宿主加载的就是它；由 build.py 生成，勿手改）
 ├── vendor/webwallgl/         ← WebWallGL 渲染器原样搬运（场景壁纸用）
 │   ├── host.html             ← 派生宿主页（资源前缀改为 /gl/）
@@ -248,7 +249,8 @@ plugins/wallpaper-engine/
 ├── data/                     ← 运行时数据
 │   └── config.json           ← 用户配置文档（唯一 settings 真源；version 2）
 └── tests/                    ← 测试
-    ├── test_*.py             ← pytest 后端套件（9 个文件，见 §7.1）
+    ├── test_*.py             ← pytest 后端套件（10 个文件，见 §7.1）
+    ├── test_theme.py         ← 主题色提取（Pillow 真实 PNG + schemeColor 兜底）
     ├── test_manifest.py      ← 清单契约
     ├── frontend/*.test.mjs   ← node 前端套件（6 个文件，见 §7.2）
     ├── fixtures/             ← 伪造 Steam 树 / 假库 / 媒体树等固定数据
@@ -265,6 +267,7 @@ plugins/wallpaper-engine/
 | `GET /library` | **5 键**：`engineFound` `mediaOrigin` `scannedAt` `items` `errors` | `?refresh=1` 强制重扫（也接受 `true`/`yes`/`on`）；扫描失败/超时仍 200，错误进 `errors[]` |
 | `GET /config` | **信封** `{"ok": true, "config": {version, currentId, settings}}` | ⚠ 不是裸 ConfigDoc（契约 **C1**）。前端必须读 `body.config` |
 | `PUT /config` | `{"ok": true, "config": ..., "clamped": {...}}`；结构错误 → 400 `{"ok": false, "error": "INVALID_BODY", "detail": ...}` | JSON Merge Patch 语义；`clamped` 回报被夹紧的字段（如 `cardBase: [-5,0]`） |
+| `GET /theme` | 成功 `{ok:true, id, source, dominant, accent, accentDark, accentLight, tint, palette}`；失败也 200：`{ok:false, id, error}` | 当前壁纸的配色（preview → 图片本体 → `schemeColor` 兜底）；永不 500 |
 
 媒体服务是**独立**的 `ThreadingHTTPServer`，监听 `127.0.0.1:0`（OS 分配随机端口），端口经 `/status` 的 `mediaOrigin` 暴露：
 
@@ -277,18 +280,19 @@ plugins/wallpaper-engine/
 
 围栏与 token 语义见设计 §6.7 与契约 **C6**：`/s` 与 `/gl` 共用同一个 `safe_join(root, rel)`（`realpath` 前缀校验、拒 `..`/绝对路径/盘符/URL 编码绕过/symlink）；token 就是 `base64url(abs_path)`，不做大小写归一。
 
-### 前端六个片段
+### 前端七个片段
 
-`desktop/src/` 下 6 个文件按文件名排序拼接，各自职责：
+`desktop/src/` 下 7 个文件按文件名排序拼接，各自职责：
 
 | 文件 | 职责 | 对外关键符号 |
 |---|---|---|
 | `00-core.js` | 常量、类型镜像、store（8 字段）、`ctx.rest` 封装、信封解包、`ctx.storage` 缓存与 hydrate、toast | `weUseStore` `weSet` `weSubscribe` `weRestCall` `weConfigFromBody` `weSaveConfig` `weHydrateFromStorage` `weSelectWallpaper` `weIsPlayable` `weMediaOrigin` `weBootstrap` |
 | `10-layer.js` | 壁纸层：**video / image / scene / web** 渲染（`WE_LAYER_RENDERED_KINDS`）、切换控制流（retire → build → load → destroy）、2s 内容就位闸门、cut/fade 分支、`data-wallpaper-layer` 节点；scene/web = `/gl/host.html` iframe（load 激活、error/timeout 回退 preview）；application 不建层只记 diag；另注入「对话区独立卡片」CSS（`[data-chat-surface]`，仅对话区、随图层进退） | `weLayerSync` `weLayerReload` `weLayerState` `weLayerSceneUrl` `weLayerWebUrl` |
 | `30-glass.js` | 液态玻璃：基色探测、inline 快照/覆盖/还原、`MutationObserver` 200ms 节流重算；产出滤镜参数但不碰图层 DOM | `weGlassApply` `weGlassRefresh` `weGlassRestoreToken` `weGlassMeasureChatSurface` |
-| `40-panel.js` | `appearance.extra` 外观面板（§8.4 全部控件；滑杆 `pointerup` 才 PUT）；面板本体是 inset 玻璃卡（composer 材质 55% + 16px 模糊 + 0.875rem 圆角，2026-10-22 与对话页统一） | `wePanelSliderDisplay` `wePanelSliderWire` |
+| `35-theme.js` | 壁纸主题色（只改强调色）：`GET /theme` → `themeSeed`；经宿主 SDK `setAccentOverride(accent)` 重染主题强调色，同时覆写 Portal 壳的 `--portal-raw-accent` / `-on` / `-ink-light` / `-ink-dark`；无 SDK 时退回直写 `--ui-accent` / `--ui-accent-secondary` / `--theme-primary` / `--theme-midground`；关开关/卸载时清 SDK override 并按快照还原；`weThemeStart` 监听 store 在换壁纸时自动重提 | `weThemeApply` `weThemeRestore` `weThemeExtract` `weThemeSdk` `WE_THEME_TOKENS` `WE_THEME_PORTAL_TOKENS` |
+| `40-panel.js` | 原生插件设置页面板（Settings ▸ Plugins；滑杆 `pointerup` 才 PUT；含「壁纸主题色」开关 + 色块 + 「从壁纸提取」按钮） | `wePanelSliderDisplay` `wePanelSliderWire` |
 | `50-picker.js` | 壁纸库模态：搜索/类型/评分过滤、骨架格、空态四分支、手动加库根、Esc 关闭 | `wePickerModal` `wePickerOpen` `wePickerClose` `wePickerSelect` `wePickerRoot` `wePickerRefresh` `wePickerAddRoot` |
-| `99-register.js` | 唯一 `export default {id, name, description, defaultEnabled, register(ctx)}`；**三个贡献成对**：面板窗格（`area: 'panes'`，`dock:{pane:'workspace',pos:'center',enforce:true}` → 工作区标签条里的一个**标签**，可关可切）+ 侧栏入口（`area: 'sidebar.nav'`，与技能与工具/消息平台并列）+ 该入口指向的路由页（`area: 'routes'`，只做**转交**：navigate 回原处、200ms 后 `host.revealPane` 把面板标签顶到前面，不渲染面板本体）；另有 `onDispose` 统一清理。壁纸库模态**不是独立贡献**，它是面板 React 树的最后一个子节点 | `weRegReconcile` `weRegTeardown` `weRegHandoff` `WE_REG_PANE_ID` `WE_REG_PAGE_PATH` |
+| `99-register.js` | 唯一 `export default {id, name, description, defaultEnabled, register(ctx)}`；首选 `ctx.registerSettingsPage` 注册原生设置页（`title: '壁纸引擎'`、`icon: 'eye'`、`order: 50`），并注册 `sidebar.nav` 一行指向 `/settings?tab=plugins&plugin=wallpaper-engine%3Apage`；宿主没有该 API 时退回面板窗格 + 侧栏入口 + 路由转交三件套；另有 `onDispose` 统一清理与 `weThemeStart(ctx)`。壁纸库模态**不是独立贡献**，它是面板 React 树的最后一个子节点 | `weRegReconcile` `weRegTeardown` `weRegHandoff` `WE_REG_PAGE_PATH` `WE_REG_SETTINGS_ORDER` |
 
 **store 是封闭的 8 字段**：`boot` `config` `library` `current` `layer` `panelOpen` `pickerOpen` `toast`（见 `desktop/src/00-core.js` 的 `weInitialState()`）。别往里加字段——面板的临时 UI 状态走 React `useState`。
 
@@ -320,8 +324,8 @@ python desktop/build.py --src desktop/src --out desktop/plugin.js
 当前产物（本机实测）：
 
 ```text
-built: <HERMES_HOME>/plugins/wallpaper-engine/desktop/plugin.js from 6 file(s), 333377 bytes
-sha256: 66383cd3dfbe3eac2dbe35635a02567526af6b428d4aeefdf0c22681b0395d53
+built: <HERMES_HOME>/plugins/wallpaper-engine/desktop/plugin.js from 7 file(s), 363715 bytes
+sha256: 59eeda74baa30cf85cbc5a27b0d8cb6974af9e68fd3e200a9d1e3685e34438fc
 ```
 
 同一份源码连跑两次，sha256 完全一致（已实测 3 次：产物落盘 + 两次写 scratch）。树里的 `desktop/plugin.js` 与重新构建的字节完全相同，说明它是当前源码的产物，不是中间态残留。
@@ -334,11 +338,13 @@ sha256: 66383cd3dfbe3eac2dbe35635a02567526af6b428d4aeefdf0c22681b0395d53
 
 | 锚点 | 怎么验 | 预期看到什么 | 可验方式 |
 |---|---|---|---|
-| 构建确定性（T10） | `python desktop/build.py` 连跑两次 | 两次 `sha256:` 相同；当前应为 `66383cd3…` | 命令行 ✅ |
+| 构建确定性（T10） | `python desktop/build.py` 连跑两次 | 两次 `sha256:` 相同；当前应为 `59eeda74…` | 命令行 ✅ |
 | 产物语法（T12） | `node --check desktop/plugin.js` | 无输出、exit 0 | 命令行 ✅ |
 | `/status` 200 + 7 键 | `PYTHONDONTWRITEBYTECODE=1 <venv>/python -m pytest tests/test_plugin_api.py -p no:cacheprovider -k status` | 通过；键集恰为 `ok version engineFound installDir libraryDirs mediaOrigin mediaError` | 命令行 ✅（TestClient，不经真网关） |
 | `/library` 返回条目 | `... -k library` | 通过；伪造 Steam 树下返回条目，`kind/path/preview` 正确 | 命令行 ✅（用 `tests/fixtures/fake-steam*`）；真实库需真机 |
 | `GET /config` 是信封 | `... -k config` | 通过；断言 `body["config"]`（C1） | 命令行 ✅ |
+| `GET /theme` 配色 | `... -k theme` | 通过；有选择时返回 accent/dominant/tint 等 6 个 `#rrggbb` 键，无选择/坏扫描都 200 `{ok:false,error}` | 命令行 ✅ |
+| 主题色写入 / 还原 | `weThemeApply` / `weThemeRestore`（99-register 前端套件） | 开启后 `setAccentOverride(accent)` 被调用并写好四个 `--portal-raw-accent*`（无 SDK 时退回 `--ui-accent` 等 4 个）；玻璃基色/`--ui-bg-chrome` 不变；卸载后清 override 且 token 还原 | 命令行 ✅（jsdom） |
 | 图层出现（T11 冒烟） | `node --test tests/frontend/99-register.test.mjs` | 17/17 通过；启用后 `document.body` 有 `[data-wallpaper-layer]`，禁用后移除 | 命令行 ✅（jsdom，不是真窗口） |
 | 面板窗格出现 | 真机：启用插件后看主界面边缘 | 出现「壁纸引擎」标签/窗格，点开可见全部控件 | 真机。jsdom 只能证明注册形态（`area: 'panes'` + PaneChrome 三字段）|
 | 面板在 22rem 窗格内不留贴边 | 命令行：见 `cache/scratch/verify-padding.mjs` 的做法（jsdom 渲染 + `getComputedStyle`）| `padding` 四边均为 `0.875rem`、`borderTop` 为 `none`、grid 列为 `minmax(0, …)`；最坏行宽 234px < 内容宽 350px | 命令行可验样式值；**真实像素布局 jsdom 量不到，需真机目视** |
@@ -361,7 +367,7 @@ PYTHONDONTWRITEBYTECODE=1 \
   -m pytest tests -p no:cacheprovider -q
 ```
 
-本机实测（2026-10-20）：`345 passed, 4 skipped`。其中 25 条是本文自检（`test_readme.py`），产品套件本体为 320（292 T1.4 基线 + 28 `test_manifest.py`）；4 条 skip 是既有的平台/环境相关用例。
+本机实测（2026-12-22）：`365 passed, 5 skipped`。其中 25 条是本文自检（`test_readme.py`），产品套件本体为 340（292 T1.4 基线 + 28 `test_manifest.py` + 其余 20）；5 条 skip 是平台/环境相关用例（4 条 Windows 符号链接权限 + 1 条 README 现状核对）。
 
 > 想对**运行中**的实例用 curl 验后端？注意面板 API 有登录态保护：本机实测 `curl http://127.0.0.1:<serve 端口>/api/plugins/wallpaper-engine/status` 返回 **401 `{"detail":"Unauthorized"}`**（未带会话凭据，且认证中间件先于路由生效）。所以命令行 curl 不是可靠路径——请用已登录浏览器 DevTools 的 Network 面板看同一请求，或直接用上面的 pytest。
 
@@ -430,7 +436,7 @@ PYTHONDONTWRITEBYTECODE=1 \
 - 为什么多此一举设 `PYTHONPYCACHEPREFIX`：实测（2026-10-20）只设 `PYTHONDONTWRITEBYTECODE=1` **没护住**——跑完树里出现了 4 个 `cpython-314.pyc`，说明有子进程没继承该变量（测试里有 `subprocess.run` 路径）。`PYTHONPYCACHEPREFIX` 是根治：即便有进程写 bytecode，也落到 scratch 而不是插件树。
 - 上面那个解释器是**项目开发用的 venv**（Python 3.12.10 + pytest 9.1.1 + fastapi 0.136.3，fastapi/starlette/httpx 继承自宿主），属于 **dev-only**：运行时插件本身不需要 pytest，也不需要这个 venv。
 - PowerShell 用户把环境变量换成 `$env:PYTHONDONTWRITEBYTECODE=1` 与 `$env:PYTHONPYCACHEPREFIX="$env:TEMP/we-pyc"`。
-- 测试套件（9 个文件）：`test_config.py` `test_plugin_api.py` `test_scan.py` `test_media_server.py` `test_media_server_extra.py` `test_manifest.py` `test_build.py` `test_scene_bridge.py` `test_readme.py`。
+- 测试套件（10 个文件）：`test_config.py` `test_plugin_api.py` `test_scan.py` `test_media_server.py` `test_media_server_extra.py` `test_manifest.py` `test_build.py` `test_scene_bridge.py` `test_theme.py` `test_readme.py`。
 - ⚠ `test_media_server.py` 与 `test_media_server_extra.py` 各有一条 **PowerShell junction 探针**（T6e symlink 围栏）。在没有管理员权限或 PowerShell 被策略拦下的机器上它会 `pytest.skip`——所以 `5 skipped` 里有几条来自这里，属环境限制而非产品缺陷。
 
 ### 前端测试（node --test）
@@ -446,7 +452,7 @@ node --test tests/frontend/00-core.test.mjs \
            tests/frontend/99-register.test.mjs
 ```
 
-本机实测：`tests 209 / pass 209 / fail 0`（各套件 30 + 67 + 35 + 28 + 31 + 18）。`10-layer` 从 32 涨到 38：6 条钉住背景行为——**图层挂载期必须把四层都置 transparent，teardown 逐字还原**：`<html>`（宿主 boot 脚本钉实色）、`<body>`（`var(--ui-chat-surface-background)`）、`#root` 第一个子 div（`bg-background` + `h-screen`）、`[data-contrib-shell]` div（`bg-(--ui-bg-chrome)` + `h-screen w-screen`）。宿主自己的注释就写明后两者是 app shell 的两个 full-window opaque painters，它靠 `[data-hermes-glass]` 规则清掉，而我们的玻璃只写 token 值、不走那条路，所以两层都得自己清。任何一层漏掉，壁纸都被盖住而 video 自身完全正常（readyState 4、有尺寸、无 error）——2026-10-21 逐个排查出来的。2026-10-22 再涨到 44：6 条钉住**外观链**（filter/不透明度落在 media、scrim 膜层挂在 root 下且 z-index 1、滑杆拖动走 `weLayerSync` 热更新、CSS 兜底规则必须带 `:not([data-we-glass])`）；`30-glass` 从 33 涨到 35，2 条钉住 `<html>` 的 `data-we-glass` 归属标记（start 置位 / stop 清除 / 敌意文档不抛）。2026-10-24 涨到 56：4 条钉住**冷启动恢复**——场景/网页的 content gate 放宽到 15s（2s 会把还在 boot 的渲染页判死，降级后又是粘性的，观感就是「重开桌面端壁纸被放大」）、降级后 5s 自动重试且只重试两次、重试耗尽停在预览图、预览图改 `contain`（1:1 preview 按 cover 会被放大约 2.5 倍并裁掉上下 22%）。2026-10-26 涨到 59：3 条钉住**冷启动首帧**——(a) 快照里的 media origin 属于上一个后端进程（媒体服务每次启动都换随机端口），iframe 因此加载成 chrome-error 页，`load` 仍会触发，图层报 `active`、画面空白，而同 id 守卫不许重建（实测 frame 指 `:29203`、实际媒体服务 `:22884`）；现在 store 的 origin 一落到新值就重挂一次。(b) 场景渲染页只按启动那一刻的视口量一次 canvas，且没有 resize 通道，0×0 起跑就永久 1×1（实测 `fit cover: view 2160x2160 scene 3840x2160 canvas 1x1`）；现在等窗口真有视口才导航，content gate 从导航起算，万一还是 0×0 就等 `load` 后盒子出现再导航一次（只一次）。2026-10-27 涨到 61：2 条钉住**冷启动淡入**——开桌面端时屏幕本来是空的，1800ms 的切换淡入只是把「壁纸出现」又推后 1.8s（实测窗口约 4.4s 出现、实时层约 3s 后就绪）；现在「一个自己的层都没挂」时用 200ms 冷淡入，origin 变更重建前先把死端口节点直接销毁（chrome-error 页没有像素，留着当底图毫无意义），真正切壁纸仍是 1800ms。同一天再涨到 62：1 条钉住**宿主 CONNECTING 遮罩被 token 污染**——那层全屏遮罩就是用 `--ui-chat-surface-background` 铺的，玻璃引擎把这个 token 改写成 `rgba(chrome, cardBase%)`，于是插件一挂载遮罩就掉到 15%（实测 `rgba(24,26,30,0.15)`，而挂载前它是实色 `rgb(13,16,21)`），浅色主题下窗口底色透上来就是一片白；现在 `:root[data-we-glass] [data-glass-opaque]` 钉回实色 chrome，跟宿主自己玻璃模式的解法同一条规则。
+本机实测：`tests 214 / pass 214 / fail 0`（各套件 30 + 67 + 35 + 28 + 31 + 23；35-theme 的用例并入 40-panel / 99-register 两套）。`10-layer` 从 32 涨到 38：6 条钉住背景行为——**图层挂载期必须把四层都置 transparent，teardown 逐字还原**：`<html>`（宿主 boot 脚本钉实色）、`<body>`（`var(--ui-chat-surface-background)`）、`#root` 第一个子 div（`bg-background` + `h-screen`）、`[data-contrib-shell]` div（`bg-(--ui-bg-chrome)` + `h-screen w-screen`）。宿主自己的注释就写明后两者是 app shell 的两个 full-window opaque painters，它靠 `[data-hermes-glass]` 规则清掉，而我们的玻璃只写 token 值、不走那条路，所以两层都得自己清。任何一层漏掉，壁纸都被盖住而 video 自身完全正常（readyState 4、有尺寸、无 error）——2026-10-21 逐个排查出来的。2026-10-22 再涨到 44：6 条钉住**外观链**（filter/不透明度落在 media、scrim 膜层挂在 root 下且 z-index 1、滑杆拖动走 `weLayerSync` 热更新、CSS 兜底规则必须带 `:not([data-we-glass])`）；`30-glass` 从 33 涨到 35，2 条钉住 `<html>` 的 `data-we-glass` 归属标记（start 置位 / stop 清除 / 敌意文档不抛）。2026-10-24 涨到 56：4 条钉住**冷启动恢复**——场景/网页的 content gate 放宽到 15s（2s 会把还在 boot 的渲染页判死，降级后又是粘性的，观感就是「重开桌面端壁纸被放大」）、降级后 5s 自动重试且只重试两次、重试耗尽停在预览图、预览图改 `contain`（1:1 preview 按 cover 会被放大约 2.5 倍并裁掉上下 22%）。2026-10-26 涨到 59：3 条钉住**冷启动首帧**——(a) 快照里的 media origin 属于上一个后端进程（媒体服务每次启动都换随机端口），iframe 因此加载成 chrome-error 页，`load` 仍会触发，图层报 `active`、画面空白，而同 id 守卫不许重建（实测 frame 指 `:29203`、实际媒体服务 `:22884`）；现在 store 的 origin 一落到新值就重挂一次。(b) 场景渲染页只按启动那一刻的视口量一次 canvas，且没有 resize 通道，0×0 起跑就永久 1×1（实测 `fit cover: view 2160x2160 scene 3840x2160 canvas 1x1`）；现在等窗口真有视口才导航，content gate 从导航起算，万一还是 0×0 就等 `load` 后盒子出现再导航一次（只一次）。2026-10-27 涨到 61：2 条钉住**冷启动淡入**——开桌面端时屏幕本来是空的，1800ms 的切换淡入只是把「壁纸出现」又推后 1.8s（实测窗口约 4.4s 出现、实时层约 3s 后就绪）；现在「一个自己的层都没挂」时用 200ms 冷淡入，origin 变更重建前先把死端口节点直接销毁（chrome-error 页没有像素，留着当底图毫无意义），真正切壁纸仍是 1800ms。同一天再涨到 62：1 条钉住**宿主 CONNECTING 遮罩被 token 污染**——那层全屏遮罩就是用 `--ui-chat-surface-background` 铺的，玻璃引擎把这个 token 改写成 `rgba(chrome, cardBase%)`，于是插件一挂载遮罩就掉到 15%（实测 `rgba(24,26,30,0.15)`，而挂载前它是实色 `rgb(13,16,21)`），浅色主题下窗口底色透上来就是一片白；现在 `:root[data-we-glass] [data-glass-opaque]` 钉回实色 chrome，跟宿主自己玻璃模式的解法同一条规则。
 
 同日再涨到 63：1 条钉住**遮罩退场后的白闪**——为了露出壁纸，插件把 `<html>/<body>` 和两个 shell painter 都清成透明，于是「遮罩已走、壁纸首帧还没到」的空窗期透出 Electron 窗口自己的白底（实测 t=6.9s 遮罩消失、t=7.5s 场景首帧，中间画面 `rgb(193,194,194)`）。现在壁纸下面垫一层 `z-index:-2` 的主题色地板（`--ui-bg-chrome`），空窗期显示主题底色而不是白屏，且永远盖不住 `-1` 的壁纸层。
 
@@ -470,9 +476,9 @@ node --test tests/frontend/00-core.test.mjs \
 
 ```bash
 cd <HERMES_HOME>/plugins/wallpaper-engine
-python desktop/build.py                     # 期望 sha256: 66383cd3…（改过源码则会变）
+python desktop/build.py                     # 期望 sha256: 59eeda74…（改过源码则会变）
 node --check desktop/plugin.js               # 无输出
-node --test tests/frontend/*.test.mjs        # 201/201（shell 展开成具体文件，仍不是目录）
+node --test tests/frontend/*.test.mjs        # 214/214（shell 展开成具体文件，仍不是目录）
 find . -name '__pycache__' -o -name '.pytest_cache' -o -name '*.pyc' -o -name '*.tmp'   # 必须为空
 ```
 
@@ -508,5 +514,6 @@ scene 和 web 两类壁纸能显示，全靠这个跑在浏览器里的 WebGL �
 - 玻璃拆成三档：外壳、卡片、浮层各有一个浓度。浮层单独一档，是因为设置和定时任务要压住背后的页面，跟卡片共用一个值会看不清
 - 卡片化是新加的：对话区、技能与工具、消息平台、设置和定时任务浮层，统一成同一张圆角玻璃卡，一个开关全关
 - 入口有两个：工作区标签条，和左侧栏那一行。点侧栏只会把标签顶到前面，不会把你正在看的对话顶掉
+- 2026-12-22：面板改走 Hermes 原生插件设置页（`ctx.registerSettingsPage`），不再占工作区标签页；新增从壁纸提取主题色（`GET /theme` + `themeSeed` / `wallpaperTheme`）
 - 二十行设置后面都补了括号说明，`overlayBase`（浮层透明度）是新加的
 - 不碰 Hermes 核心源码，不重打包 exe；`config.yaml` 怎么改都由使用者本人确认

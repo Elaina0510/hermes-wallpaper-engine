@@ -74,6 +74,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import threading
 import time
@@ -148,6 +149,10 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "videoVolume": 0.0,
     "pauseOnHidden": True,
     "pauseOnBlur": False,
+    # Theme colour extracted from the current wallpaper (GET /theme). Empty
+    # string = nothing extracted yet; `wallpaperTheme` gates whether it applies.
+    "wallpaperTheme": False,
+    "themeSeed": "",
     "sceneLive": True,
     "sceneLiveFps": 15,
     "switchTransition": "fade",
@@ -199,6 +204,7 @@ _BOOL_FIELDS = frozenset(
         "videoMuted",
         "pauseOnHidden",
         "pauseOnBlur",
+        "wallpaperTheme",
         "sceneLive",
     }
 )
@@ -303,6 +309,25 @@ def _normalize_enum(field: str, raw: Any, receipt: Optional[dict]) -> Any:
     )
     _record(receipt, field, raw, fallback)
     return fallback
+
+
+_THEME_SEED_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _normalize_theme_seed(
+    raw: Any, previous: Any, receipt: Optional[dict]
+) -> Any:
+    """``themeSeed`` is a ``#rrggbb`` hex string (or ``""`` for none)."""
+    if isinstance(raw, str) and (_THEME_SEED_RE.match(raw.strip()) or raw.strip() == ""):
+        cleaned = raw.strip().lower()
+        if cleaned != raw:
+            _record(receipt, "themeSeed", raw, cleaned)
+        return cleaned
+    _log.warning(
+        "config: themeSeed=%r is not a #rrggbb colour; keeping %r", raw, previous
+    )
+    _record(receipt, "themeSeed", raw, previous)
+    return previous
 
 
 def _normalize_bool(field: str, raw: Any, previous: Any, receipt: Optional[dict]) -> Any:
@@ -438,6 +463,10 @@ def normalize_settings(
         elif key == "extraLibraryRoots":
             base["extraLibraryRoots"] = _normalize_roots(
                 value, base["extraLibraryRoots"], receipt
+            )
+        elif key == "themeSeed":
+            base["themeSeed"] = _normalize_theme_seed(
+                value, base["themeSeed"], receipt
             )
         elif key == "sceneLiveFps":
             effective = _nearest_fps(value, base["sceneLiveFps"])

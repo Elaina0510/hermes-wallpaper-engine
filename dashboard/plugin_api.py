@@ -137,6 +137,7 @@ def _load_sibling(name: str) -> Any:
 media_server = _load_sibling("media_server")
 config = _load_sibling("config")
 scan = _load_sibling("scan")
+theme = _load_sibling("theme")
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +375,56 @@ async def put_config(request: Request) -> Any:
     except config.InvalidBody as exc:
         return _invalid(str(exc))
     return {"ok": True, "config": doc, "clamped": clamped}
+
+
+@router.get("/theme")
+def get_theme(refresh: Optional[str] = None) -> dict[str, Any]:
+    """Wallpaper theme colour for the current selection (always 200).
+
+    Reads the selected item's preview (or the image itself) through Pillow and
+    answers ``{ok, id, source, dominant, accent, accentDark, accentLight, tint,
+    palette}``. A missing selection, a missing item, a scanner failure or an
+    unreadable picture all answer ``{ok: false, id, error}`` — never a 500.
+    """
+    doc = api_store().get()
+    current_id = doc.get("currentId") if isinstance(doc, dict) else None
+    result: dict[str, Any] = {"ok": False, "id": current_id, "error": None}
+    if not isinstance(current_id, str) or not current_id:
+        result["error"] = "NO_WALLPAPER"
+        return result
+    try:
+        payload = api_scanner().scan(
+            force=_flag(refresh), extra_library_roots=_extra_library_roots()
+        )
+        items = payload.get("items") if isinstance(payload, dict) else None
+        item = next(
+            (
+                entry
+                for entry in (items or [])
+                if isinstance(entry, dict) and entry.get("id") == current_id
+            ),
+            None,
+        )
+    except Exception as exc:  # noqa: BLE001 - route never 500s
+        log.exception("/theme scan failed")
+        result["error"] = f"SCAN_FAILED: {type(exc).__name__}: {exc}"
+        return result
+    if item is None:
+        result["error"] = "WALLPAPER_NOT_FOUND"
+        return result
+    try:
+        extracted = theme.extract_for_item(item)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("/theme extraction failed")
+        result["error"] = f"EXTRACT_FAILED: {type(exc).__name__}: {exc}"
+        return result
+    out: dict[str, Any] = {"ok": bool(extracted.get("ok")), "id": current_id}
+    for key in ("source", "dominant", "accent", "accentDark", "accentLight", "tint", "palette"):
+        if key in extracted:
+            out[key] = extracted[key]
+    if not out["ok"]:
+        out["error"] = extracted.get("error") or "EXTRACT_FAILED"
+    return out
 
 
 # ---------------------------------------------------------------------------

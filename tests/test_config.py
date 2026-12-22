@@ -143,6 +143,8 @@ _DOC_SETTINGS_FIELDS = {
     "videoVolume",
     "pauseOnHidden",
     "pauseOnBlur",
+    "wallpaperTheme",
+    "themeSeed",
     "sceneLive",
     "sceneLiveFps",
     "switchTransition",
@@ -176,6 +178,8 @@ def test_t8_config_defaults_cover_every_settings_field():
         "videoVolume": 0.0,
         "pauseOnHidden": True,
         "pauseOnBlur": False,
+        "wallpaperTheme": False,
+        "themeSeed": "",
         "sceneLive": True,
         "sceneLiveFps": 15,
         "switchTransition": "fade",
@@ -916,3 +920,27 @@ def test_t8c_version_non_integer_is_treated_as_legacy(store, logs):
     assert doc["version"] == 2
     assert doc["settings"]["scrim"] == 0.45
     assert "not an integer" in logs.text
+
+def test_theme_fields_normalise_and_receipt(tmp_path):
+    """wallpaperTheme is bool-only; themeSeed is a #rrggbb hex or ""."""
+    store = cfg.ConfigStore(data_dir=tmp_path / "data")
+
+    doc, clamped = store.apply_patch(
+        {"settings": {"wallpaperTheme": True, "themeSeed": "#AB12CD"}}
+    )
+    assert doc["settings"]["wallpaperTheme"] is True
+    assert doc["settings"]["themeSeed"] == "#ab12cd"
+    assert clamped == {"themeSeed": ["#AB12CD", "#ab12cd"]}
+
+    doc, clamped = store.apply_patch({"settings": {"themeSeed": "red"}})
+    assert doc["settings"]["themeSeed"] == "#ab12cd", "invalid seed keeps the previous value"
+    assert clamped == {"themeSeed": ["red", "#ab12cd"]}
+
+    doc, clamped = store.apply_patch({"settings": {"wallpaperTheme": "yes"}})
+    assert doc["settings"]["wallpaperTheme"] is True, "a string is not a boolean"
+    assert clamped == {"wallpaperTheme": ["yes", True]}
+
+    doc, clamped = store.apply_patch({"settings": {"themeSeed": None}})
+    assert doc["settings"]["themeSeed"] == "", "null reverts to the schema default"
+    assert clamped == {}
+

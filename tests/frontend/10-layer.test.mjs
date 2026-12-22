@@ -1149,31 +1149,44 @@ test('the defaults are visually neutral: unit-factor filter, opacity 1', () => {
   assert.equal(media.style.opacity, '1')
 })
 
-test('the scrim is a dark film under the root, above every stacked node', () => {
+test('the underlay film is a chrome tint only — it never carries a backdrop blur', () => {
   const env = setup({ config: makeConfig({ settings: { scrim: 0.35 } }) })
   const root = env.root()
-  const film = env.doc.querySelector('.we-layer__scrim')
-  assert.ok(film, 'the scrim film exists')
-  assert.equal(film.parentNode, root, 'one film per layer stack, child of the root')
-  assert.equal(film.style.background, 'rgba(0, 0, 0, 0.35)')
-  assert.equal(film.getAttribute('aria-hidden'), 'true')
-  assert.equal(film.style.zIndex, '1', 'above the z-index:auto media nodes')
-  assert.equal(film.style.pointerEvents, 'none')
+  const veil = env.doc.querySelector('.we-layer__scrim')
+  assert.ok(veil, 'the film exists')
+  assert.equal(veil.parentNode, root, 'one film per layer stack, child of the root')
+  // 2026-12-19 uniform mode: a theme-chrome tint via color-mix, density = scrim.
+  assert.match(veil.style.background, /^color-mix\(in srgb, var\(--ui-bg-chrome/)
+  assert.match(veil.style.background, /35%/)
+  assert.equal(veil.getAttribute('aria-hidden'), 'true')
+  assert.equal(veil.style.zIndex, '1', 'above the z-index:auto media nodes')
+  assert.equal(veil.style.pointerEvents, 'none')
+  // 2026-12-21「拆开各管一件事」: TINT ONLY. Blur is 壁纸模糊's job, applied to the
+  // media element — never a backdrop-filter on this film.
+  assert.equal(veil.style.backdropFilter, 'none')
 })
 
-test('scrim 0 removes the film; re-raising it recreates the film', () => {
-  const env = setup({ config: makeConfig({ settings: { scrim: 0.35 } }) })
-  assert.ok(env.doc.querySelector('.we-layer__scrim'), 'film at 0.35')
+test('scrim only changes the tint density; blur stays on the media (壁纸模糊)', () => {
+  const env = setup({ config: makeConfig({ settings: { scrim: 0.35, wallpaperBlur: 6 } }) })
+  const veil0 = env.doc.querySelector('.we-layer__scrim')
+  assert.ok(veil0, 'film at 0.35')
+  // The wallpaper blur rides the media filter, independent of scrim.
+  assert.match(mediaOf(env).style.filter, /blur\(6px\)/)
+  assert.equal(veil0.style.backdropFilter, 'none', 'film never blurs')
 
-  env.core.weApplyConfig(makeConfig({ settings: { scrim: 0 } }))
+  env.core.weApplyConfig(makeConfig({ settings: { scrim: 0, wallpaperBlur: 6 } }))
   env.core.weLayerSync(env.ctx)
-  assert.equal(env.doc.querySelector('.we-layer__scrim'), null, 'zero film is gone')
+  const zero = env.doc.querySelector('.we-layer__scrim')
+  assert.ok(zero, 'the film element stays (inline style, not torn down at 0)')
+  assert.match(zero.style.background, /0%/, 'scrim 0 → 0% tint')
+  assert.equal(zero.style.backdropFilter, 'none')
+  assert.match(mediaOf(env).style.filter, /blur\(6px\)/, 'blur unaffected by scrim')
 
-  env.core.weApplyConfig(makeConfig({ settings: { scrim: 0.5 } }))
+  env.core.weApplyConfig(makeConfig({ settings: { scrim: 0.5, wallpaperBlur: 6 } }))
   env.core.weLayerSync(env.ctx)
   const again = env.doc.querySelector('.we-layer__scrim')
-  assert.ok(again, 'the film is back when the film is non-zero')
-  assert.equal(again.style.background, 'rgba(0, 0, 0, 0.5)')
+  assert.match(again.style.background, /50%/)
+  assert.equal(again.style.backdropFilter, 'none')
 })
 
 test('scrubbing the sliders live: sync re-applies the look without a switch', () => {
@@ -1193,9 +1206,13 @@ test('the layer CSS declares the scrim rules, and the surface fallback stands do
   const css = core.WE_LAYER_CSS
   const text = Array.isArray(css) ? css.join('\n') : String(css)
   assert.match(text, /\.we-layer__scrim\{position:absolute;inset:0;z-index:1;pointer-events:none/)
-  // The 2026-10-22 regression: this rule must key off :not([data-we-glass]) so
-  // it can no longer beat the glass engine's inline rgba tints.
-  assert.match(text, /:root:has\(\[data-wallpaper-layer\]\):not\(\[data-we-glass\]\)/)
+  // 2026-12-19 uniform mode: the old `:not([data-we-glass])` guard is gone — the
+  // three field tokens are forced transparent on every page so the single veil is
+  // the one backdrop behind all of them.
+  assert.match(
+    text,
+    /:root:has\(\[data-wallpaper-layer\]\)\{--ui-chat-surface-background:transparent !important/,
+  )
 })
 
 // The CONNECTING boot mask paints with the very token the engine rewrites, so
@@ -1417,21 +1434,17 @@ test('the chat-only card is scoped to the wallpaper and never touches the sideba
   assert.ok(chatZoneTrack.includes('background:var(--ui-editor-surface-background, transparent) !important'))
 })
 
-test('界面卡片化 is the switch behind `data-we-card`, and teardown drops it', () => {
+test('uniform mode: `data-we-card` is never set (per-page cards retired 2026-12-19)', () => {
   const on = setup({ config: makeConfig({ settings: { uiCards: true } }) })
   const html = on.doc.documentElement
-  assert.equal(html.getAttribute('data-we-card'), '1', 'cards on by default')
+  assert.equal(html.getAttribute('data-we-card'), null, 'cards stay off — the frosted veil is the one backdrop')
 
   on.core.weApplyConfig(makeConfig({ settings: { uiCards: false } }))
   on.core.weLayerSync(on.ctx)
-  assert.equal(html.getAttribute('data-we-card'), null, 'off removes the hook the CSS keys on')
-
-  on.core.weApplyConfig(makeConfig({ settings: { uiCards: true } }))
-  on.core.weLayerSync(on.ctx)
-  assert.equal(html.getAttribute('data-we-card'), '1', 'and back on without a reload')
+  assert.equal(html.getAttribute('data-we-card'), null, 'still off')
 
   on.core.weLayerDispose()
-  assert.equal(html.getAttribute('data-we-card'), null, 'teardown takes the attribute with it')
+  assert.equal(html.getAttribute('data-we-card'), null, 'teardown leaves it absent')
 })
 
 test('卡片玻璃 drives both card variables: 20 is a thin glass, 100 the full pane', () => {

@@ -1175,6 +1175,10 @@ function weGlassSignature(settings) {
     'scrim',
     'objectFit',
     'switchTransition',
+    // wallpaper theme colour (35-theme.js): the shell accent follows these,
+    // so a change has to reach `weGlassApply`.
+    'wallpaperTheme',
+    'themeSeed',
   ]
   return keys
     .map(function pair(key) {
@@ -1213,6 +1217,9 @@ function weGlassApply(ctx, settings) {
     weGlassSnapshotTokens(list, env.doc)
     if (!enabled) {
       // disabled: nothing is ours any more, put every known token back
+      if (typeof weThemeRestore === 'function') {
+        weThemeRestore(ctx)
+      }
       const all = weGlassVars({ includeDisabled: true })
       const restored = []
       for (const descriptor of all) {
@@ -1227,11 +1234,18 @@ function weGlassApply(ctx, settings) {
     }
     const base = weGlassProbeBaseColor(env)
     weGlassState.base = base
+    // Wallpaper theme (35-theme.js) repaints the shell ACCENT only: it runs
+    // BEFORE the glass tokens so `weGlassWriteVars` records the post-write
+    // `<html>` style as its self-write fingerprint (records only `style`), and
+    // it never touches the probed glass base.
+    if (typeof weThemeApply === 'function') {
+      weThemeApply(ctx, source)
+    }
     const report = weGlassWriteVars(list, source, env, base)
     weGlassState.signature = weGlassSignature(source)
     weGlassState.runs += 1
     weGlassState.error = null
-    return { ok: true, reason: 'applied', base, vars: report, filters: weGlassState.filters, error: null }
+    return { ok: true, reason: 'applied', base: base, vars: report, filters: weGlassState.filters, error: null }
   } catch (error) {
     // never reach a React boundary (§5.4)
     weGlassState.error = error
@@ -1298,6 +1312,9 @@ function weGlassRestore(ctx) {
   weGlassState.base = null
   weGlassState.filters = null
   weGlassState.signature = ''
+  if (typeof weThemeRestore === 'function') {
+    weThemeRestore(ctx)
+  }
   weGlassState.styleMark = env.doc && env.doc.documentElement ? env.doc.documentElement.getAttribute('style') || '' : null
   return { restored }
 }

@@ -1067,7 +1067,10 @@ const WE_LAYER_CLASS = 'we-layer'
 const WE_LAYER_MEDIA_CLASS = 'we-layer__media'
 /** Theme-coloured floor painted under the wallpaper (`z-index:-2`). */
 const WE_LAYER_BACKDROP_CLASS = 'we-layer__backdrop'
-/** Dark film over the wallpaper (`scrim` setting), a child of the layer root. */
+/** Uniform underlay film: 收信箱/定时任务/资源库 等每页都只套这一层，观感一致。
+ *  Theme-chrome tint ONLY — its density is the `scrim` slider. This film never
+ *  blurs; 模糊 is the separate `壁纸模糊` slider's job (it blurs the media itself).
+ *  2026-12-21 user: 拆开各管一件事，一个滑杆只做一件事。 */
 const WE_LAYER_SCRIM_CLASS = 'we-layer__scrim'
 const WE_LAYER_VIDEO_CLASS = 'we-layer--video'
 const WE_LAYER_IMAGE_CLASS = 'we-layer--image'
@@ -1164,6 +1167,28 @@ const WE_LAYER_CSS = [
   ':root:has([data-wallpaper-layer]){background-color:transparent !important;background-image:none !important}',
   ':root:has([data-wallpaper-layer]) body{background:transparent !important}',
   ':root:has([data-wallpaper-layer]) [data-contrib-shell],:root:has([data-wallpaper-layer]) [data-slot=sidebar-wrapper]{background-color:transparent !important}',
+  // Portal shell (Hermes ≥ 1.0.7 redesign / `data-shell="portal"`). The window
+  // background there is NOT a flat colour on the shell divs — it is one opaque
+  // ARTWORK stack: canvas painters paint `background: var(--artwork-paint)` and
+  // `background-color: var(--portal-surface-canvas)`, and each frame group
+  // ([data-tree-group]) paints `--artwork-stage-noise` over a `--artwork-veil`
+  // that is 96% opaque. That stack sits ABOVE this plugin's z-index:-1 layer and
+  // hides the wallpaper completely (2026-12-19: 更新到 portal 后壁纸整个被盖住).
+  // Clearing only `background-color` cannot help: `background: var(--artwork-paint)`
+  // is a background-IMAGE whose last layer is an opaque gradient. So the fix is to
+  // neutralise the artwork tokens themselves while a wallpaper is up — every
+  // painter resolves to transparent in one place, and the wallpaper becomes the
+  // window background. The `--ui-*` surface tokens are deliberately left alone:
+  // 30-glass still owns those, so panels keep their glass tint over the wallpaper.
+  ':root:has([data-wallpaper-layer]){--artwork-paint:none !important;--artwork-veil:transparent !important;--artwork-stage-noise:linear-gradient(transparent) !important;--artwork-panel-noise:linear-gradient(transparent) !important;--artwork-over:linear-gradient(transparent) !important;--portal-surface-canvas:transparent !important;--portal-surface-stage:transparent !important;--portal-surface-stage-veil:transparent !important;--portal-surface-stage-veil-conversation:transparent !important;--portal-page-background:transparent !important;--portal-page-sidebar-background:transparent !important;--portal-sidebar-background:transparent !important;--portal-sidebar-panel-background:transparent !important}',
+  // Belt-and-suspenders on the three canvas painters themselves: even if a future
+  // build hard-codes the stack instead of reading the tokens, `background:none`
+  // still clears the opaque gradient image (the token override alone cannot, if
+  // the value were inlined).
+  ':root:has([data-wallpaper-layer]) [data-contrib-shell],:root:has([data-wallpaper-layer]) [data-overlay-surface][data-page-surface],:root:has([data-wallpaper-layer]) [data-slot=page-toolbar]{background:none !important;background-color:transparent !important;background-blend-mode:normal !important}',
+  // The frame groups carry the veiled artwork around/behind the panels; make them
+  // transparent so the wallpaper shows through the frame (panes paint their own).
+  ':root:has([data-wallpaper-layer]) [data-tree-group]:not([data-pane-host],[data-composer-owner]){background:transparent !important}',
   // The surfaces paint from tokens, not from the shell divs: the transcript
   // column and the right sidebar read --ui-chat-surface-background /
   // --ui-sidebar-surface-background (host styles.css :root block maps them to
@@ -1184,7 +1209,13 @@ const WE_LAYER_CSS = [
   //                       density sliders work;
   //   - engine failed / not started → the marker is absent, the rule forces the
   //                       surfaces transparent so the wallpaper is still visible.
-  ':root:has([data-wallpaper-layer]):not([data-we-glass]){--ui-chat-surface-background:transparent !important;--ui-sidebar-surface-background:transparent !important;--ui-editor-surface-background:transparent !important}',
+  // FORCE the three field tokens transparent on EVERY page — the `:not([data-we-glass])`
+  // guard is gone (2026-12-19). This is what unifies the pages: without it each page
+  // painted its own field at its own opacity over the wallpaper, so 收信箱 / 定时任务
+  // / 资源库 each looked different. Now NO page field paints; the single frosted veil
+  // (see weLayerApplyScrim) is the one uniform backdrop under all of them. Raised
+  // cards / menus keep their own fills; only the base field thins.
+  ':root:has([data-wallpaper-layer]){--ui-chat-surface-background:transparent !important;--ui-sidebar-surface-background:transparent !important;--ui-editor-surface-background:transparent !important}',
   // Chat-only "independent card" (2026-10-22, user request). The chat surface
   // is `div[data-chat-surface]` (host app/chat/index.tsx): `h-full`, no radius,
   // no margin. Inside it `[data-slot="composer-bounds"]` paints the SAME
@@ -1470,7 +1501,10 @@ function weLayerSettings(state) {
     saturate: weLayerClamp(raw.saturate, 0, 200, 100),
     wallpaperBlur: weLayerClamp(raw.wallpaperBlur, 0, 40, 0),
     wallpaperOpacity: weLayerClamp(raw.wallpaperOpacity, 0, 100, 100),
-    scrim: weLayerClamp(raw.scrim, 0, 0.9, 0.25),
+    // `scrim` (a 0–0.9 fraction) now drives the uniform frosted veil's opacity:
+    // *100 → chrome %. A legacy low value (old "dark film") is migrated up once
+    // by 99-register's weRegMigrateVeilScrim; the default here is the readable one.
+    scrim: weLayerClamp(raw.scrim, 0, 0.9, 0.82),
     // 卡片玻璃. Drives the two composer-material cards (chat surface + the
     // wallpaper panel) through `--we-card-pct` / `--we-card-blur`.
     cardBase: weLayerClamp(raw.cardBase, 0, 100, 45),
@@ -2353,34 +2387,42 @@ function weLayerApplyScrim(s) {
   if (!root) {
     return
   }
-  const alpha = weLayerRound(s.scrim)
-  if (!(alpha > 0)) {
-    if (rt.scrim && rt.scrim.parentNode) {
-      rt.scrim.parentNode.removeChild(rt.scrim)
-    }
-    rt.scrim = null
+  const doc = weLayerDocument()
+  if (!doc) {
     return
   }
-  if (!rt.scrim) {
-    const doc = weLayerDocument()
-    if (!doc) {
-      return
-    }
-    const film = doc.createElement('div')
-    film.className = WE_LAYER_SCRIM_CLASS
-    film.setAttribute('aria-hidden', 'true')
-    film.style.position = 'absolute'
-    film.style.top = '0'
-    film.style.right = '0'
-    film.style.bottom = '0'
-    film.style.left = '0'
-    film.style.zIndex = '1'
-    film.style.pointerEvents = 'none'
-    rt.scrim = film
+  // UNIFORM UNDERLAY FILM (2026-12-19: 收信箱/定时任务/资源库 各页适配不一致 →
+  // 统一成这一层). A child of the layer root at z-index:1, above the wallpaper
+  // media and below all app content. It is a theme-chrome TINT whose density is
+  // the `scrim` setting (0–0.9 → 0–90%); every page's field tokens are forced
+  // transparent above, so this is the one backdrop under all of them. It does NOT
+  // blur: `壁纸模糊` owns blur (2026-12-21 拆开各管一件事).
+  if (!rt.scrim || rt.scrim.ownerDocument !== doc) {
+    const veil = doc.createElement('div')
+    veil.className = WE_LAYER_SCRIM_CLASS
+    veil.setAttribute('aria-hidden', 'true')
+    rt.scrim = veil
   }
-  rt.scrim.style.background = 'rgba(0, 0, 0, ' + alpha + ')'
-  if (rt.scrim.parentNode !== root) {
-    root.appendChild(rt.scrim)
+  const v = rt.scrim
+  v.style.position = 'absolute'
+  v.style.top = '0'
+  v.style.right = '0'
+  v.style.bottom = '0'
+  v.style.left = '0'
+  v.style.zIndex = '1'
+  v.style.pointerEvents = 'none'
+  // Density from `scrim` (a 0–0.9 fraction): *100 → the film's chrome%.
+  const scrimFrac = weLayerClamp(s && s.scrim, 0, 0.9, 0.82)
+  const pct = Math.round(scrimFrac * 100)
+  v.style.background = 'color-mix(in srgb, var(--ui-bg-chrome, #0d1015) ' + pct + '%, transparent)'
+  // 2026-12-21「拆开各管一件事」: this film is TINT ONLY. Blur belongs to the
+  // separate `壁纸模糊` slider (media `filter: blur()`), so the two knobs never
+  // fight and one slider can't secretly do another knob's job. `none` also
+  // clears any blur a previous build left on this node.
+  v.style.webkitBackdropFilter = 'none'
+  v.style.backdropFilter = 'none'
+  if (v.parentNode !== root) {
+    root.appendChild(v)
   }
 }
 
@@ -2417,12 +2459,12 @@ function weLayerApplyCardVars(s) {
   // The card rules in WE_LAYER_CSS are all rooted at `[data-we-card]`, so this
   // attribute — not the stylesheet — is what turns 卡片化 on and off. Absent
   // means the stock full-bleed surfaces.
-  if (typeof root.setAttribute === 'function' && typeof root.removeAttribute === 'function') {
-    if (s.uiCards === false) {
-      root.removeAttribute('data-we-card')
-    } else {
-      root.setAttribute('data-we-card', '1')
-    }
+  // UNIFORM MODE (2026-12-19): the per-page 卡片化 boxes rooted at `[data-we-card]`
+  // are what made 收信箱 / 定时任务 / 资源库 each differ. With one uniform frosted
+  // veil we no longer draw them — the attribute stays OFF, so every page is the
+  // same field. (The panel's own DOM styles itself inline and is unaffected.)
+  if (typeof root.removeAttribute === 'function') {
+    root.removeAttribute('data-we-card')
   }
 }
 
@@ -4779,6 +4821,10 @@ function weGlassSignature(settings) {
     'scrim',
     'objectFit',
     'switchTransition',
+    // wallpaper theme colour (35-theme.js): the shell accent follows these,
+    // so a change has to reach `weGlassApply`.
+    'wallpaperTheme',
+    'themeSeed',
   ]
   return keys
     .map(function pair(key) {
@@ -4817,6 +4863,9 @@ function weGlassApply(ctx, settings) {
     weGlassSnapshotTokens(list, env.doc)
     if (!enabled) {
       // disabled: nothing is ours any more, put every known token back
+      if (typeof weThemeRestore === 'function') {
+        weThemeRestore(ctx)
+      }
       const all = weGlassVars({ includeDisabled: true })
       const restored = []
       for (const descriptor of all) {
@@ -4831,11 +4880,18 @@ function weGlassApply(ctx, settings) {
     }
     const base = weGlassProbeBaseColor(env)
     weGlassState.base = base
+    // Wallpaper theme (35-theme.js) repaints the shell ACCENT only: it runs
+    // BEFORE the glass tokens so `weGlassWriteVars` records the post-write
+    // `<html>` style as its self-write fingerprint (records only `style`), and
+    // it never touches the probed glass base.
+    if (typeof weThemeApply === 'function') {
+      weThemeApply(ctx, source)
+    }
     const report = weGlassWriteVars(list, source, env, base)
     weGlassState.signature = weGlassSignature(source)
     weGlassState.runs += 1
     weGlassState.error = null
-    return { ok: true, reason: 'applied', base, vars: report, filters: weGlassState.filters, error: null }
+    return { ok: true, reason: 'applied', base: base, vars: report, filters: weGlassState.filters, error: null }
   } catch (error) {
     // never reach a React boundary (§5.4)
     weGlassState.error = error
@@ -4902,6 +4958,9 @@ function weGlassRestore(ctx) {
   weGlassState.base = null
   weGlassState.filters = null
   weGlassState.signature = ''
+  if (typeof weThemeRestore === 'function') {
+    weThemeRestore(ctx)
+  }
   weGlassState.styleMark = env.doc && env.doc.documentElement ? env.doc.documentElement.getAttribute('style') || '' : null
   return { restored }
 }
@@ -5266,6 +5325,559 @@ function weGlassMeasureChatSurface(ctx) {
 }
 
 /**
+ * 35-theme.js — wallpaper theme colour (Hermes Desktop accent).
+ *
+ * The backend route GET /theme reads the current wallpaper's preview and
+ * answers a palette (dominant / accent / accentDark / accentLight / tint).
+ * This module owns the client half:
+ *
+ *   1. **accent** — when `settings.wallpaperTheme` is on and `themeSeed` holds
+ *      a `#rrggbb`, repaint the shell's ACCENT colour only (never surfaces,
+ *      glass or the wallpaper itself):
+ *        - preferred: the host SDK's `setAccentOverride(hex)` retints the
+ *          active theme's accent family — the same path the host accent
+ *          picker preview uses; cleared with `setAccentOverride(null)` when the
+ *          switch turns off or the plugin disposes.
+ *        - portal shell: the four raw accent variables the redesign reads
+ *          (`--portal-raw-accent`, `--portal-raw-accent-on`,
+ *          `--portal-raw-accent-ink-light`, `--portal-raw-accent-ink-dark`)
+ *          are written inline on <html>, snapshotted and restored exactly like
+ *          30-glass does for its tokens.
+ *        - fallback (host has no accent verb): the four theme accent tokens
+ *          (`--ui-accent`, `--ui-accent-secondary`, `--theme-primary`,
+ *          `--theme-midground`) are written inline and restored.
+ *   2. **extract** — `weThemeExtract(ctx, opts)` calls `GET /theme` and PUTs
+ *      the seed into `config.settings.themeSeed` (optionally turning
+ *      `wallpaperTheme` on). `weThemeStart(ctx)` subscribes to the store and
+ *      re-extracts once whenever the selected wallpaper changes while the
+ *      switch is on.
+ *
+ * Rules of this file (build.py): no `import`, no `export`, top-level only
+ * `function`/`const`, every symbol `we`-prefixed / `WE_`-prefixed.
+ * 30-glass calls `weThemeApply` / `weThemeRestore` through `typeof` guards, so
+ * the glass suites can load without this file.
+ */
+
+// --------------------------------------------------------------------------- //
+// constants
+// --------------------------------------------------------------------------- //
+
+/** Theme accent tokens (classic skin / fallback when the SDK verb is absent). */
+const WE_THEME_TOKENS = Object.freeze([
+  '--ui-accent',
+  '--ui-accent-secondary',
+  '--theme-primary',
+  '--theme-midground',
+])
+
+/** Portal shell (redesign) raw accent variables. Their derived roles
+ *  (`--portal-surface-brand`, `--portal-raw-brand-*`, `--portal-text-brand`...)
+ *  all resolve from these via var(), so writing the four is enough. */
+const WE_THEME_PORTAL_TOKENS = Object.freeze([
+  '--portal-raw-accent',
+  '--portal-raw-accent-on',
+  '--portal-raw-accent-ink-light',
+  '--portal-raw-accent-ink-dark',
+])
+
+const WE_THEME_SEED_RE = /^#[0-9a-f]{6}$/i
+const WE_THEME_INK_DARK = '#f2f2f2'
+const WE_THEME_INK_LIGHT = '#0b0b24'
+const WE_THEME_TOAST_OK = '已从壁纸提取主题色'
+
+// --------------------------------------------------------------------------- //
+// module state (not a render input — mirrors 30-glass's own state)
+// --------------------------------------------------------------------------- //
+
+const weThemeState = {
+  ctx: null,
+  env: null,
+  /** per-token baseline: `{present, value}` */
+  snapshot: Object.create(null),
+  /** per-token value we wrote */
+  applied: Object.create(null),
+  /** true when we currently own the host SDK's accent override */
+  sdk: false,
+  unsubscribe: null,
+  /** wallpaper id we last tried to extract for ('' = none) */
+  lastId: '',
+  /** wallpaper id of the extraction in flight, '' when idle */
+  pendingId: '',
+  extractions: 0,
+  error: null,
+}
+
+// --------------------------------------------------------------------------- //
+// small helpers
+// --------------------------------------------------------------------------- //
+
+function weThemeClamp(value, low, high) {
+  return value < low ? low : value > high ? high : value
+}
+
+function weThemeSame(left, right) {
+  return String(left === undefined || left === null ? '' : left).trim() === String(right === undefined || right === null ? '' : right).trim()
+}
+
+function weThemeParse(hex) {
+  if (typeof hex !== 'string' || !WE_THEME_SEED_RE.test(hex.trim())) {
+    return null
+  }
+  const text = hex.trim()
+  return {
+    r: parseInt(text.slice(1, 3), 16),
+    g: parseInt(text.slice(3, 5), 16),
+    b: parseInt(text.slice(5, 7), 16),
+  }
+}
+
+function weThemeHex(rgb) {
+  const channel = function channel(value) {
+    const clamped = Math.round(weThemeClamp(value, 0, 255))
+    return (clamped < 16 ? '0' : '') + clamped.toString(16)
+  }
+  return '#' + channel(rgb.r) + channel(rgb.g) + channel(rgb.b)
+}
+
+/** sRGB 0–255 → HLS with h/s/l in 0..1 (colorsys convention). */
+function weThemeToHsl(rgb) {
+  const r = rgb.r / 255
+  const g = rgb.g / 255
+  const b = rgb.b / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  if (max === min) {
+    return { h: 0, s: 0, l: l }
+  }
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h
+  if (max === r) {
+    h = (g - b) / d + (g < b ? 6 : 0)
+  } else if (max === g) {
+    h = (b - r) / d + 2
+  } else {
+    h = (r - g) / d + 4
+  }
+  return { h: h / 6, s: s, l: l }
+}
+
+function weThemeFromHsl(hsl) {
+  const h = ((hsl.h % 1) + 1) % 1
+  const s = weThemeClamp(hsl.s, 0, 1)
+  const l = weThemeClamp(hsl.l, 0, 1)
+  const channel = function channel(p, q, t) {
+    let value = t
+    if (value < 0) {
+      value += 1
+    }
+    if (value > 1) {
+      value -= 1
+    }
+    if (value < 1 / 6) {
+      return p + (q - p) * 6 * value
+    }
+    if (value < 1 / 2) {
+      return q
+    }
+    if (value < 2 / 3) {
+      return p + (q - p) * (2 / 3 - value) * 6
+    }
+    return p
+  }
+  if (s === 0) {
+    return { r: Math.round(l * 255), g: Math.round(l * 255), b: Math.round(l * 255) }
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  return {
+    r: Math.round(channel(p, q, h + 1 / 3) * 255),
+    g: Math.round(channel(p, q, h) * 255),
+    b: Math.round(channel(p, q, h - 1 / 3) * 255),
+  }
+}
+
+function weThemeIsDark(doc) {
+  try {
+    const root = doc && doc.documentElement
+    if (root && root.classList && typeof root.classList.contains === 'function') {
+      return root.classList.contains('dark') === true
+    }
+  } catch (error) {
+    return true
+  }
+  return true
+}
+
+/** The plugin SDK namespace installed by the host (`window.__HERMES_PLUGIN_SDK__`). */
+function weThemeSdk() {
+  try {
+    const sdk = globalThis.__HERMES_PLUGIN_SDK__
+    return sdk && typeof sdk === 'object' ? sdk : null
+  } catch (error) {
+    return null
+  }
+}
+
+/**
+ * Re-pitch one seed colour for the current surface mode, keeping its hue.
+ * Dark surfaces get a lighter accent; light surfaces get a deeper one — the
+ * same idea as the host's own accent retinting.
+ *
+ * @param {string} seed #rrggbb
+ * @param {boolean} dark
+ * @returns {string} #rrggbb, or '' when the seed is unusable
+ */
+function weThemeAccentForMode(seed, dark) {
+  const rgb = weThemeParse(seed)
+  if (!rgb) {
+    return ''
+  }
+  const hsl = weThemeToHsl(rgb)
+  const sat = weThemeClamp(hsl.s, 0.45, 0.9)
+  const light = dark ? weThemeClamp(hsl.l, 0.6, 0.78) : weThemeClamp(hsl.l, 0.38, 0.52)
+  return weThemeHex(weThemeFromHsl({ h: hsl.h, s: sat, l: light, a: 1 }))
+}
+
+/** Ink that stays readable on an accent fill (portal's white / navy pair). */
+function weThemeInkOn(seed) {
+  const rgb = weThemeParse(seed)
+  if (!rgb) {
+    return WE_THEME_INK_DARK
+  }
+  const linear = function linear(value) {
+    const v = value / 255
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+  }
+  const lum = 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+  return lum > 0.4 ? WE_THEME_INK_LIGHT : WE_THEME_INK_DARK
+}
+
+function weThemeEnv(ctx) {
+  if (weThemeState.env) {
+    return weThemeState.env
+  }
+  let env = null
+  try {
+    if (typeof weGlassEnv === 'function') {
+      env = weGlassEnv(ctx)
+    }
+  } catch (error) {
+    env = null
+  }
+  if (!env || (!env.doc && !env.win)) {
+    env = {
+      doc: typeof document !== 'undefined' ? document : null,
+      win: typeof window !== 'undefined' ? window : null,
+    }
+  }
+  weThemeState.env = env
+  return env
+}
+
+function weThemeSeedOf(settings) {
+  const source = settings && typeof settings === 'object' ? settings : {}
+  const seed = typeof source.themeSeed === 'string' ? source.themeSeed.trim().toLowerCase() : ''
+  return WE_THEME_SEED_RE.test(seed) ? seed : ''
+}
+
+// --------------------------------------------------------------------------- //
+// apply / restore (accent family)
+// --------------------------------------------------------------------------- //
+
+function weThemeSnapshotToken(root, token) {
+  const current = root.style.getPropertyValue(token) || ''
+  const ours = weThemeState.applied[token]
+  if (!weThemeState.snapshot[token]) {
+    weThemeState.snapshot[token] = { present: current.trim() !== '', value: current }
+  } else if (ours !== undefined && ours !== null && !weThemeSame(current, ours)) {
+    // an external writer replaced our value — that new value becomes the baseline
+    weThemeState.snapshot[token] = { present: current.trim() !== '', value: current }
+  }
+}
+
+function weThemeWriteToken(root, token, value) {
+  const current = root.style.getPropertyValue(token) || ''
+  if (!weThemeSame(current, value)) {
+    root.style.setProperty(token, value)
+  }
+  weThemeState.applied[token] = value
+}
+
+function weThemeReleaseToken(root, token) {
+  const baseline = weThemeState.snapshot[token]
+  try {
+    if (root && root.style) {
+      if (baseline && baseline.present) {
+        root.style.setProperty(token, baseline.value)
+      } else {
+        root.style.removeProperty(token)
+      }
+    }
+  } catch (error) {
+    weThemeState.error = error
+  }
+  delete weThemeState.applied[token]
+  delete weThemeState.snapshot[token]
+}
+
+/**
+ * Write (or clear) the wallpaper accent. Never throws.
+ *
+ * @param {*} [ctx]
+ * @param {*} [settings] defaults to the store's `config.settings`
+ * @returns {{ok: boolean, applied: boolean, accent: string|null, sdk?: boolean, error: *}}
+ */
+function weThemeApply(ctx, settings) {
+  try {
+    const env = weThemeEnv(ctx)
+    const doc = env ? env.doc : null
+    const root = doc && doc.documentElement
+    const source = settings && typeof settings === 'object' ? settings : (typeof weGetState === 'function' ? (weGetState().config || {}).settings || {} : {})
+    const seed = weThemeSeedOf(source)
+    const enabled = source.enabled !== false && source.wallpaperTheme === true && seed !== ''
+    if (!root || !root.style) {
+      return { ok: false, applied: false, accent: null, error: weThemeState.error }
+    }
+    if (!enabled) {
+      weThemeRestore(ctx)
+      return { ok: true, applied: false, accent: null, error: null }
+    }
+    const dark = weThemeIsDark(doc)
+    const accent = weThemeAccentForMode(seed, dark)
+    if (!accent) {
+      weThemeRestore(ctx)
+      return { ok: false, applied: false, accent: null, error: new Error('无效的主题色') }
+    }
+    // 1. Host theme accent family through the SDK (the accent picker's path).
+    let sdkUsed = false
+    const sdk = weThemeSdk()
+    if (sdk && typeof sdk.setAccentOverride === 'function') {
+      try {
+        sdk.setAccentOverride(accent)
+        weThemeState.sdk = true
+        sdkUsed = true
+      } catch (error) {
+        weThemeState.error = error
+      }
+    }
+    // 2. Inline accent vars — portal raw family + fallback theme tokens.
+    const values = {}
+    values['--portal-raw-accent'] = seed
+    values['--portal-raw-accent-on'] = weThemeInkOn(seed)
+    values['--portal-raw-accent-ink-light'] = weThemeAccentForMode(seed, false) || seed
+    values['--portal-raw-accent-ink-dark'] = weThemeAccentForMode(seed, true) || accent
+    if (!sdkUsed) {
+      for (const token of WE_THEME_TOKENS) {
+        values[token] = accent
+      }
+    }
+    for (const token of Object.keys(values)) {
+      weThemeSnapshotToken(root, token)
+      weThemeWriteToken(root, token, values[token])
+    }
+    // Release fallback tokens written before the SDK became available.
+    if (sdkUsed) {
+      for (const token of WE_THEME_TOKENS) {
+        if (weThemeState.applied[token] !== undefined && weThemeState.applied[token] !== null) {
+          weThemeReleaseToken(root, token)
+        }
+      }
+    }
+    weThemeState.error = null
+    return { ok: true, applied: true, accent: accent, sdk: sdkUsed, error: null }
+  } catch (error) {
+    weThemeState.error = error
+    return { ok: false, applied: false, accent: null, error: error }
+  }
+}
+
+/**
+ * Put every accent token back to its pre-plugin baseline, release the SDK
+ * accent override and forget the rest. Safe to call when nothing was applied.
+ *
+ * @param {*} [ctx]
+ * @returns {{restored: string[]}}
+ */
+function weThemeRestore(ctx) {
+  const restored = []
+  const env = weThemeEnv(ctx)
+  const doc = env ? env.doc : null
+  const root = doc && doc.documentElement
+  if (weThemeState.sdk) {
+    const sdk = weThemeSdk()
+    if (sdk && typeof sdk.setAccentOverride === 'function') {
+      try {
+        sdk.setAccentOverride(null)
+      } catch (error) {
+        weThemeState.error = error
+      }
+    }
+    weThemeState.sdk = false
+  }
+  const tokens = Object.keys(weThemeState.applied)
+  for (const token of tokens) {
+    const baseline = weThemeState.snapshot[token]
+    try {
+      if (root && root.style) {
+        if (baseline && baseline.present) {
+          root.style.setProperty(token, baseline.value)
+        } else {
+          root.style.removeProperty(token)
+        }
+      }
+    } catch (error) {
+      weThemeState.error = error
+    }
+    delete weThemeState.applied[token]
+    restored.push(token)
+  }
+  weThemeState.snapshot = Object.create(null)
+  weThemeState.applied = Object.create(null)
+  return { restored: restored }
+}
+
+// --------------------------------------------------------------------------- //
+// extraction (GET /theme → PUT /config themeSeed)
+// --------------------------------------------------------------------------- //
+
+/**
+ * Ask the backend for the current wallpaper's palette.
+ *
+ * @param {*} ctx
+ * @returns {Promise<{ok: boolean, seed?: string, reply?: *, error?: *}>}
+ */
+function weThemeRequest(ctx) {
+  return weRestCall(ctx, '/theme').then(
+    function onBody(body) {
+      if (!body || typeof body !== 'object' || body.ok !== true) {
+        return { ok: false, error: weBodyError(body, '主题色提取失败') }
+      }
+      const seed = typeof body.accent === 'string' && WE_THEME_SEED_RE.test(body.accent) ? body.accent.toLowerCase() : ''
+      if (!seed) {
+        return { ok: false, error: new Error('提取结果缺少主题色') }
+      }
+      return { ok: true, seed: seed, reply: body }
+    },
+    function onError(error) {
+      return { ok: false, error: error }
+    },
+  )
+}
+
+/**
+ * Extract the current wallpaper's theme colour and save it as `themeSeed`.
+ *
+ * @param {*} ctx
+ * @param {{silent?: boolean, enableTheme?: boolean}} [options]
+ * @returns {Promise<{ok: boolean, seed?: string, error?: *}>}
+ */
+function weThemeExtract(ctx, options) {
+  const opts = options || {}
+  if (weThemeState.pendingId) {
+    return Promise.resolve({ ok: false, error: new Error('正在提取主题色') })
+  }
+  const snapshot = typeof weGetState === 'function' ? weGetState() : null
+  const item = snapshot && snapshot.current ? snapshot.current : null
+  const currentId = item && item.id ? String(item.id) : ''
+  weThemeState.pendingId = currentId || 'pending'
+  weThemeState.extractions += 1
+  return weThemeRequest(ctx).then(function onExtracted(result) {
+    weThemeState.pendingId = ''
+    if (!result.ok) {
+      if (opts.silent !== true) {
+        weSet({ toast: weFailureToast('主题色提取失败', result.error) })
+      }
+      return { ok: false, error: result.error }
+    }
+    weThemeState.lastId = currentId
+    const patch = { themeSeed: result.seed }
+    if (opts.enableTheme === true) {
+      patch.wallpaperTheme = true
+    }
+    return weSaveConfig(ctx, { settings: patch }).then(function onSaved(saved) {
+      if (saved && saved.ok === true) {
+        weShowToast(WE_THEME_TOAST_OK + ' ' + result.seed, WE_TOAST.INFO)
+        return { ok: true, seed: result.seed }
+      }
+      return { ok: false, seed: result.seed, error: saved ? saved.error : new Error('保存主题色失败') }
+    })
+  })
+}
+
+// --------------------------------------------------------------------------- //
+// store glue (auto-extract on wallpaper change)
+// --------------------------------------------------------------------------- //
+
+function weThemeSync(ctx, state) {
+  const snapshot = state || (typeof weGetState === 'function' ? weGetState() : null)
+  const settings = snapshot && snapshot.config && snapshot.config.settings ? snapshot.config.settings : null
+  const on = !!settings && settings.wallpaperTheme === true && settings.enabled !== false
+  if (!on) {
+    weThemeState.lastId = ''
+    return
+  }
+  const item = snapshot && snapshot.current ? snapshot.current : null
+  const id = item && item.id ? String(item.id) : ''
+  if (!id) {
+    return
+  }
+  if (weThemeState.lastId === id || weThemeState.pendingId) {
+    return
+  }
+  weThemeState.lastId = id
+  weThemeExtract(ctx, { silent: true })
+}
+
+/**
+ * Start the auto-extract watcher. Idempotent (stops a previous one first).
+ *
+ * @param {*} ctx
+ * @returns {() => void} disposer (same as `weThemeStop`)
+ */
+function weThemeStart(ctx) {
+  weThemeStop()
+  weThemeState.ctx = ctx || null
+  weThemeSync(ctx, typeof weGetState === 'function' ? weGetState() : null)
+  if (typeof weSubscribe !== 'function') {
+    return weThemeStop
+  }
+  const unsubscribe = weSubscribe(function onStore(state) {
+    weThemeSync(ctx, state)
+  })
+  weThemeState.unsubscribe = typeof unsubscribe === 'function' ? unsubscribe : null
+  return weThemeStop
+}
+
+function weThemeStop() {
+  if (typeof weThemeState.unsubscribe === 'function') {
+    try {
+      weThemeState.unsubscribe()
+    } catch (error) {
+      weThemeState.error = error
+    }
+  }
+  weThemeState.unsubscribe = null
+  weThemeState.ctx = null
+  weThemeState.pendingId = ''
+  weThemeState.lastId = ''
+  weThemeState.extractions = 0
+}
+
+function weThemeDiag() {
+  return {
+    applied: Object.assign({}, weThemeState.applied),
+    snapshot: Object.assign({}, weThemeState.snapshot),
+    sdk: weThemeState.sdk,
+    lastId: weThemeState.lastId,
+    pendingId: weThemeState.pendingId,
+    extractions: weThemeState.extractions,
+    error: weThemeState.error,
+  }
+}
+
+/**
  * MOD-010 — the `appearance.extra` appearance panel (T2.5).
  *
  * One React tree for every control in design §8.4, rows in the order the table
@@ -5360,7 +5972,7 @@ function weGlassMeasureChatSurface(ctx) {
  * evaluates the concatenated sources inside a TEMPLATE LITERAL, so a ` here
  * would terminate it and every suite would die with a SyntaxError.
  */
-const WE_PANEL_AREA = 'panes'
+const WE_PANEL_AREA = 'settings.plugins'
 
 /** The DOM marker every part of the tree carries. Short and stable so a test (or
  *  a human with DevTools) can find the panel without knowing the area string;
@@ -5401,15 +6013,15 @@ const WE_PANEL_TRANSITIONS = Object.freeze([
  * @type {ReadonlyArray<WePanelSlider>}
  */
 const WE_PANEL_SLIDERS = Object.freeze([
-  Object.freeze({ field: 'panelBase', label: '外壳浓度', min: 0, max: 100, unit: '' }),
-  Object.freeze({ field: 'cardBase', label: '卡片玻璃', min: 0, max: 100, unit: '' }),
-  Object.freeze({ field: 'overlayBase', label: '浮层透明度', min: 0, max: 100, unit: '' }),
+  // 磨砂浓度放最前：统一磨砂模式下这是唯一影响"壁纸蒙多厚"的项——越高壁纸越淡、
+  // 文字越清晰，越低壁纸越清楚。它替换了原来分散在 外壳/卡片玻璃/浮层/暗膜 上的四档，
+  // 那些在"仅做壁纸、统一垫底"里已不再生效（2026-12-19）。
+  Object.freeze({ field: 'scrim', label: '磨砂浓度', min: 0, max: 90, unit: '%', wire: 'fraction' }),
   Object.freeze({ field: 'wallpaperBlur', label: '壁纸模糊', min: 0, max: 40, unit: 'px' }),
   Object.freeze({ field: 'brightness', label: '亮度', min: 0, max: 200, unit: '%' }),
   Object.freeze({ field: 'contrast', label: '对比度', min: 0, max: 200, unit: '%' }),
   Object.freeze({ field: 'saturate', label: '饱和度', min: 0, max: 200, unit: '%' }),
   Object.freeze({ field: 'wallpaperOpacity', label: '壁纸不透明度', min: 0, max: 100, unit: '' }),
-  Object.freeze({ field: 'scrim', label: '暗膜', min: 0, max: 90, unit: '%', wire: 'fraction' }),
 ])
 
 /** §5.1 kind → 徽标文字. `application`/`unknown` are listed but not playable. */
@@ -6128,19 +6740,16 @@ function wePanelBoundary(props) {
  * Chinese, short enough for a 22rem pane.
  */
 const WE_PANEL_HINTS = Object.freeze({
-  enabled: '总开关，关掉后壁纸与玻璃效果一起停',
+  enabled: '总开关，关掉后壁纸效果一起停',
   current: '正在使用的壁纸',
+  wallpaperTheme: '从当前壁纸取色，应用到 Hermes 强调色',
   'open-picker': '挑选或更换壁纸',
-  uiCards: '把对话区和页面收进圆角玻璃卡',
-  panelBase: '左侧栏等外围区域的玻璃浓淡',
-  cardBase: '对话卡与页面卡的玻璃厚度',
-  overlayBase: '设置、定时任务这类浮层的透明程度',
-  wallpaperBlur: '壁纸本身的模糊程度',
+  scrim: '蒙版浓淡：越高壁纸越淡、文字越清晰；越低壁纸越清楚。只调浓淡，不影响模糊',
+  wallpaperBlur: '壁纸本身的模糊程度；和上面的磨砂浓度互不牵连',
   brightness: '壁纸亮度',
   contrast: '壁纸对比度',
   saturate: '壁纸色彩浓度',
   wallpaperOpacity: '壁纸整体透明度',
-  scrim: '给壁纸压一层暗膜，让文字更清楚',
   objectFit: '壁纸铺满窗口的方式',
   switchTransition: '换壁纸时的过渡动画',
   sceneLive: '场景类壁纸是否实时渲染',
@@ -6304,11 +6913,13 @@ function wePanelReadoutEl(spec, value) {
  */
 function weAppearancePanel(props) {
   const ctx = props && props.ctx ? props.ctx : null
+  const inSettings = !!(props && props.inSettings)
   const React = wePanelReact()
   const state = weUseStore()
   const settings = wePanelSettings(state)
   const [draft, setDraft] = React.useState({})
   const [rescanning, setRescanning] = React.useState(false)
+  const [themeBusy, setThemeBusy] = React.useState(false)
   const [diag, setDiag] = React.useState({ open: false, loading: false, status: null, error: null })
   // Mirrors of the drag state, written synchronously: two dispatched events in
   // one React batch must still see "a drag is open" / "that drag just closed".
@@ -6497,6 +7108,35 @@ function weAppearancePanel(props) {
     weSet({ pickerOpen: true })
   }
 
+  /** 壁纸主题色开关. Turning it on lets 35-theme's store watcher extract the
+   *  colour once for the current wallpaper (no duplicate request here). */
+  function onWallpaperThemeChange(next) {
+    return onDiscreteChange({ wallpaperTheme: next === true })
+  }
+
+  /** 从壁纸提取: GET /theme → save themeSeed (+ turn the switch on). */
+  function onExtractTheme() {
+    if (themeBusy || typeof weThemeExtract !== 'function') {
+      return Promise.resolve(null)
+    }
+    setThemeBusy(true)
+    return Promise.resolve()
+      .then(function run() {
+        return weThemeExtract(ctx, { enableTheme: true })
+      })
+      .then(
+        function done(result) {
+          setThemeBusy(false)
+          return result
+        },
+        function failed(error) {
+          setThemeBusy(false)
+          weSet({ toast: weFailureToast('主题色提取失败', error) })
+          return { ok: false, error: error }
+        },
+      )
+  }
+
   /** §8.4 重新扫描 — `GET /library?refresh=1`, with a local spinner. */
   function onRescan() {
     if (rescanning) {
@@ -6671,26 +7311,58 @@ function weAppearancePanel(props) {
     ),
   )
 
-  // 卡片化 — gates the inset-card look on the chat surface AND the full-page
-  // views. Above the concentration sliders on purpose: they tune a card that
-  // does not exist while this is off.
+  // 壁纸主题色: 开关 + 当前 seed 色块 + 「从壁纸提取」按钮
+  const themeSeed = typeof settings.themeSeed === 'string' && /^#[0-9a-f]{6}$/i.test(settings.themeSeed) ? settings.themeSeed : ''
+  const themeOn = settings.wallpaperTheme === true
   rows.push(
     wePanelRowEl(
-      'uiCards',
-      '界面卡片化',
-      wePanelSwitchEl({
-        field: 'uiCards',
-        label: '界面卡片化',
-        checked: settings.uiCards !== false,
-        disabled: !enabled,
-        onChange: function onChange(next) {
-          return onDiscreteChange({ uiCards: next })
-        },
-      }),
-      null,
+      'wallpaperTheme',
+      '壁纸主题色',
+      wePanelH(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: '0.5rem', justifySelf: 'start', flexWrap: 'wrap' } },
+        wePanelSwitchEl({
+          field: 'wallpaperTheme',
+          label: '壁纸主题色',
+          checked: themeOn,
+          disabled: !enabled,
+          onChange: onWallpaperThemeChange,
+        }),
+        wePanelH('span', {
+          'data-we-theme-swatch': themeSeed ? 'set' : 'empty',
+          title: themeSeed || '尚未提取主题色',
+          style: {
+            display: 'inline-block',
+            width: '1rem',
+            height: '1rem',
+            borderRadius: '9999px',
+            border: '1px solid rgba(255, 255, 255, 0.28)',
+            background: themeSeed || 'transparent',
+            flex: '0 0 auto',
+          },
+        }),
+        wePanelH(
+          'button',
+          {
+            type: 'button',
+            'data-we-action': 'extract-theme',
+            'data-we-busy': themeBusy ? 'true' : 'false',
+            disabled: themeBusy || !enabled || !current,
+            onClick: onExtractTheme,
+            style: { justifySelf: 'start' },
+          },
+          themeBusy ? '提取中…' : '从壁纸提取',
+        ),
+      ),
+      wePanelH(
+        'span',
+        { 'data-we-theme-seed': themeSeed || 'none', style: WE_PANEL_HINT_STYLE },
+        themeSeed ? themeSeed : '未提取',
+      ),
     ),
   )
 
+  // (2026-12-19) 界面卡片化开关移除：统一磨砂模式下不再画每页卡片，这个开关已无意义。
   for (const spec of WE_PANEL_SLIDERS) {
     const value =
       Object.prototype.hasOwnProperty.call(draft, spec.field) && draft[spec.field] !== undefined
@@ -6921,7 +7593,12 @@ function weAppearancePanel(props) {
       'data-we-area': WE_PANEL_AREA,
       'data-we-state': 'ready',
       'data-we-disabled': enabled ? 'false' : 'true',
-      style: Object.assign({}, WE_PANEL_SECTION_STYLE, wePanelSurfaceStyle(settings), { opacity: enabled ? 1 : 0.6 }),
+      style: Object.assign(
+        {},
+        WE_PANEL_SECTION_STYLE,
+        inSettings ? { background: 'transparent', padding: '0', margin: '0', minHeight: '0' } : wePanelSurfaceStyle(settings),
+        { opacity: enabled ? 1 : 0.6 },
+      ),
     },
     wePanelH('h3', { style: WE_PANEL_HEADING_STYLE }, '壁纸外观'),
     !enabled
@@ -6964,12 +7641,13 @@ function weAppearancePanel(props) {
  * @param {*} ctx
  * @returns {() => *} a zero-argument render function
  */
-function weAppearanceExtra(ctx) {
+function weAppearanceExtra(ctx, options) {
+  const inSettings = !!(options && options.settingsPage)
   return function renderAppearancePanel() {
     return wePanelH(
       wePanelBoundary,
       null,
-      wePanelH(weAppearancePanel, { ctx: ctx }),
+      wePanelH(weAppearancePanel, { ctx: ctx, inSettings: inSettings }),
     )
   }
 }
@@ -8395,6 +9073,9 @@ const WE_REG_PANE_ID = 'appearance'
  */
 const WE_REG_PAGE_PATH = '/wallpaper-engine'
 
+/** Order of the native Settings ▸ Plugins entry (ascending; ties sort by title). */
+const WE_REG_SETTINGS_ORDER = 50
+
 /* There is no second registration any more: the library modal is the last
  * child of the panel's own tree (40-panel.js), so it is always mounted and
  * always subscribed. See the comment in weRegRegisterContributions. */
@@ -8846,16 +9527,60 @@ function weRegHandoff(panelRender) {
  */
 function weRegRegisterContributions(ctx) {
   const rt = weRegRuntime
-  if (!ctx || typeof ctx.register !== 'function') {
+  if (!ctx) {
     weRegNote('no-register-surface')
     return 0
   }
   let count = 0
 
-  // 1. the settings panel. `render` MUST be zero-argument: the host calls
-  //    `createElement(render)` with nothing. `weAppearanceExtra(ctx)` closes over
-  //    ctx and returns exactly that function (40-panel.js:1544).
-  if (typeof weAppearanceExtra === 'function') {
+  // 1a. Native plugin settings page: `ctx.registerSettingsPage` puts the panel
+  //     in Settings ▸ Plugins (rail entry + page), the host's own plugin UI.
+  //     This is the preferred path — no workspace pane, no route hand-off.
+  if (typeof ctx.registerSettingsPage === 'function') {
+    if (typeof weAppearanceExtra === 'function') {
+      const render = weAppearanceExtra(ctx, { settingsPage: true })
+      if (typeof render === 'function') {
+        try {
+          const dispose = ctx.registerSettingsPage({
+            id: WE_REG_PAGE_ID,
+            title: '壁纸引擎',
+            icon: 'eye',
+            order: WE_REG_SETTINGS_ORDER,
+            render: render,
+          })
+          if (typeof dispose === 'function') {
+            rt.contributionDisposers.push(dispose)
+          }
+          count += 1
+          // Keep a left-sidebar shortcut. It points straight at this plugin's
+          // native Settings ▸ Plugins page (`?tab=plugins&plugin=<id>:<page>`),
+          // so the click lands in the host's plugin UI instead of a workspace
+          // page — and the row stays visible where the user expects it.
+          if (typeof ctx.register === 'function') {
+            const settingsPath =
+              '/settings?tab=plugins&plugin=' + encodeURIComponent(WE_PLUGIN_ID + ':' + WE_REG_PAGE_ID)
+            const nav = ctx.register({
+              id: WE_REG_NAV_ID,
+              area: 'sidebar.nav',
+              data: { codicon: 'eye', label: '壁纸引擎', path: settingsPath },
+            })
+            if (typeof nav === 'function') {
+              rt.contributionDisposers.push(nav)
+            }
+            count += 1
+          }
+        } catch (error) {
+          weRegNote('settings-page-register-failed:' + weRegText(error))
+        }
+      } else {
+        weRegNote('panel-render-not-a-function')
+      }
+    } else {
+      weRegNote('panel-unavailable')
+    }
+  } else if (typeof ctx.register === 'function' && typeof weAppearanceExtra === 'function') {
+    // 1b. Fallback for hosts WITHOUT `registerSettingsPage`: keep the old pane +
+    //     routes + sidebar row trio so the panel stays reachable.
     const render = weAppearanceExtra(ctx)
     if (typeof render === 'function') {
       try {
@@ -8904,7 +9629,7 @@ function weRegRegisterContributions(ctx) {
       weRegNote('panel-render-not-a-function')
     }
   } else {
-    weRegNote('panel-unavailable')
+    weRegNote('no-register-surface')
   }
 
   // 2. the library modal — NO separate contribution.
@@ -9048,6 +9773,16 @@ function weRegTeardown(reason) {
   // 4. glass
   report.glass = weRegStopGlass()
 
+  // 4b. wallpaper theme colour watcher (tokens themselves are restored by
+  //     weGlassStop via weGlassRestore -> weThemeRestore)
+  try {
+    if (typeof weThemeStop === 'function') {
+      weThemeStop()
+    }
+  } catch (error) {
+    weRegNote('theme-stop-failed:' + weRegText(error))
+  }
+
   // 5. plumbing — contribution disposers first, then the store subscription.
   for (const dispose of rt.contributionDisposers) {
     try {
@@ -9148,6 +9883,14 @@ function weRegRegister(ctx) {
   //    notification, except in the one case that matters: the first reconcile
   //    ran against an empty store and the response body happened to be identical
   //    to it, in which case no notification is emitted.
+  try {
+    if (typeof weThemeStart === 'function') {
+      weThemeStart(ctx)
+    }
+  } catch (error) {
+    weRegNote('theme-start-failed:' + weRegText(error))
+  }
+
   let bootstrapping = false
   try {
     if (typeof weBootstrap === 'function') {
@@ -9163,6 +9906,7 @@ function weRegRegister(ctx) {
               if (typeof weLayerMarkBootstrapped === 'function') {
                 weLayerMarkBootstrapped()
               }
+              weRegMigrateVeilScrim(rt.ctx || ctx)
             }
           },
           function rejected(error) {
@@ -9176,6 +9920,39 @@ function weRegRegister(ctx) {
   }
 
   return { contributions, hydrated, initial, bootstrapping }
+}
+
+/**
+ * One-time migration: the old `scrim` was a 0–0.9 black film whose sensible
+ * values were small (0.09–0.25). It now sets the uniform frosted veil's opacity,
+ * where a small value means "almost no veil" — wallpaper full-bleed and text
+ * unreadable. If the stored value is still in the old low range and we have not
+ * migrated yet, bump it ONCE to the readable default and remember we did, so a
+ * user who later picks a low value on purpose is never overridden again.
+ *
+ * @param {*} ctx
+ * @returns {void}
+ */
+function weRegMigrateVeilScrim(ctx) {
+  try {
+    if (!ctx || typeof weSaveConfig !== 'function' || typeof weStorageGet !== 'function' || typeof weStorageSet !== 'function') {
+      return
+    }
+    if (weStorageGet(ctx, 'we.veilMigration.v1', false) === true) {
+      return
+    }
+    const state = typeof weGetState === 'function' ? weGetState() : null
+    const settings = state && state.config && state.config.settings ? state.config.settings : null
+    if (!settings || typeof settings.scrim !== 'number') {
+      return
+    }
+    if (settings.scrim < 0.5) {
+      weSaveConfig(ctx, { settings: { scrim: 0.82 } })
+    }
+    weStorageSet(ctx, 'we.veilMigration.v1', true)
+  } catch (error) {
+    weRegNote('veil-migration-failed:' + weRegText(error))
+  }
 }
 
 /**

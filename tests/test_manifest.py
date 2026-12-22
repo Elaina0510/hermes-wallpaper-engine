@@ -77,6 +77,9 @@ _STUBBED_MODULES = (
     "hermes_cli",
     "hermes_cli.config",
     "hermes_cli.plugins",
+    "hermes_cli.web_asset_mime_types",
+    "pm",
+    "pm.plugins_state",
     "hermes_yaml",
     "hermes_constants",
     "utils",
@@ -116,6 +119,14 @@ def host():
         load_config=lambda *a, **k: {},
     )
     _stub("hermes_cli.plugins", get_bundled_plugins_dir=lambda: HERMES_HOME / "__no_bundled__")
+    # Host drift: newer web_server_dashboard.py imports this idempotent helper.
+    _stub("hermes_cli.web_asset_mime_types", normalize_web_asset_mime_types=lambda *a, **k: None)
+    _stub("pm")
+    _stub(
+        "pm.plugins_state",
+        plugin_spellings=lambda plugin_dir, key=None: {plugin_dir.name}
+        | ({key, key.rsplit("/", 1)[-1]} if key else set()),
+    )
     _stub("hermes_constants", get_default_hermes_root=lambda: HERMES_HOME)
 
     module_name = "we_host_web_server_dashboard"

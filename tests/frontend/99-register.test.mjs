@@ -56,6 +56,7 @@ const read = (name) => readFileSync(path.join(SRC, name), 'utf8')
 const CORE_SOURCE = read('00-core.js')
 const LAYER_SOURCE = read('10-layer.js')
 const GLASS_SOURCE = read('30-glass.js')
+const THEME_SOURCE = read('35-theme.js')
 const PANEL_SOURCE = read('40-panel.js')
 const REGISTER_SOURCE = read('99-register.js')
 const PICKER_PATH = path.join(SRC, '50-picker.js')
@@ -159,6 +160,15 @@ const SYMBOLS = [
   'weGlassStop',
   'weGlassApply',
   'weGlassDiag',
+  // 35-theme
+  'weThemeStart',
+  'weThemeStop',
+  'weThemeApply',
+  'weThemeRestore',
+  'weThemeExtract',
+  'weThemeSeedOf',
+  'weThemeDiag',
+  'WE_THEME_TOKENS',
   // 40-panel
   'WE_PANEL_AREA',
   'weAppearanceExtra',
@@ -195,7 +205,7 @@ function loadProduct(picker) {
     pickerSource = PICKER_SOURCE
   }
 
-  const body = [coreBody, LAYER_SOURCE, GLASS_SOURCE, PANEL_SOURCE, pickerSource, registerBody]
+  const body = [coreBody, LAYER_SOURCE, GLASS_SOURCE, THEME_SOURCE, PANEL_SOURCE, pickerSource, registerBody]
     .filter((part) => part && part.trim())
     .join('\n\n')
 
@@ -245,6 +255,8 @@ function makeSettings(overrides = {}) {
     videoVolume: 0,
     pauseOnHidden: true,
     pauseOnBlur: false,
+    wallpaperTheme: false,
+    themeSeed: '',
     sceneLive: true,
     sceneLiveFps: 15,
     switchTransition: 'fade',
@@ -401,6 +413,7 @@ async function makeEnv(options = {}) {
   const requests = []
   const timers = []
   const registrations = []
+  const settingsPages = []
   const removedContributions = []
   const disposers = []
   const cache = new Map()
@@ -417,6 +430,19 @@ async function makeEnv(options = {}) {
       }
       if (requestPath === '/status') {
         return { ok: true, mediaOrigin: seedLibrary.mediaOrigin, port: 51234, requests: [] }
+      }
+      if (requestPath === '/theme') {
+        return {
+          ok: true,
+          id: seedConfig.currentId,
+          source: 'image',
+          dominant: '#224466',
+          accent: '#3b82f6',
+          accentDark: '#7aa7ff',
+          accentLight: '#2456b0',
+          tint: '#35557a',
+          palette: ['#224466', '#3b82f6'],
+        }
       }
       if (requestPath === '/config') {
         return { ok: true, config: seedConfig }
@@ -436,6 +462,16 @@ async function makeEnv(options = {}) {
         const at = registrations.indexOf(contribution)
         if (at !== -1) {
           registrations.splice(at, 1)
+        }
+      }
+    },
+    registerSettingsPage(page) {
+      settingsPages.push(page)
+      return function removePage() {
+        removedContributions.push(page.id)
+        const at = settingsPages.indexOf(page)
+        if (at !== -1) {
+          settingsPages.splice(at, 1)
         }
       }
     },
@@ -488,7 +524,7 @@ async function makeEnv(options = {}) {
 
   let root = null
   const container = doc.getElementById('root')
-  if (options.render !== false && registrations.length > 0) {
+  if (options.render !== false && (registrations.length > 0 || settingsPages.length > 0)) {
     root = DEPS.createRoot(container)
     react.act(() => {
       root.render(
@@ -500,6 +536,13 @@ async function makeEnv(options = {}) {
               'div',
               { key: contribution.id, 'data-contrib': contribution.id || `#${index}` },
               typeof contribution.render === 'function' ? react.createElement(contribution.render) : null,
+            ),
+          ),
+          ...settingsPages.map((page, index) =>
+            react.createElement(
+              'div',
+              { key: 'settings:' + (page.id || index), 'data-contrib': page.id || `#settings-${index}` },
+              typeof page.render === 'function' ? react.createElement(page.render) : null,
             ),
           ),
         ),
@@ -516,6 +559,7 @@ async function makeEnv(options = {}) {
     requests,
     timers,
     registrations,
+    settingsPages,
     removedContributions,
     disposers,
     cache,
@@ -642,52 +686,69 @@ test('default export: id/name/description/defaultEnabled/register', { skip: SKIP
 // contributions (§7.1 step 3)
 // --------------------------------------------------------------------------- //
 
-test('register(): pane tab + sidebar row + hand-off page, with a ZERO-ARG render', { skip: SKIP }, async () => {
+test('register(): native settings page via ctx.registerSettingsPage (Settings ▸ Plugins)', { skip: SKIP }, async () => {
   const env = await makeEnv()
   try {
-    // 1. the pane — the tab in the workspace strip (user: 保留标签栏)
-    const pane = env.registrations.filter((entry) => entry.id === 'appearance')
-    assert.equal(pane.length, 1, 'exactly one pane contribution')
-    assert.equal(pane[0].area, 'panes')
-    assert.equal(typeof pane[0].render, 'function')
-    assert.equal(pane[0].render.length, 0, 'the host calls render() with no arguments')
-    assert.equal(pane[0].data.placement, 'main')
-    assert.equal(pane[0].data.defaultCollapsed, true)
-    assert.equal(pane[0].data.width, '22rem')
-    // center dock: stack into the workspace strip, never a column of its own
-    assert.deepEqual(pane[0].data.dock, { pane: 'workspace', pos: 'center', enforce: true })
+    // The panel lives in Settings ▸ Plugins through the host's own plugin
+    // settings page; no workspace pane and no hand-off route any more.
+    assert.equal(env.settingsPages.length, 1, 'exactly one registered settings page')
+    const page = env.settingsPages[0]
+    assert.equal(page.id, 'page')
+    assert.equal(page.title, '壁纸引擎')
+    assert.equal(page.icon, 'eye')
+    assert.equal(page.order, 50)
+    assert.equal(typeof page.render, 'function')
+    assert.equal(page.render.length, 0, 'the host calls render() with no arguments')
 
-    // 2. the route the sidebar row points at — a hand-off, not a second panel
-    const page = env.registrations.filter((entry) => entry.id === 'page')
-    assert.equal(page.length, 1, 'exactly one route contribution')
-    assert.equal(page[0].area, 'routes')
-    assert.equal(page[0].data.path, '/wallpaper-engine')
-    assert.equal(typeof page[0].render, 'function')
-    assert.equal(page[0].render.length, 0, 'the host calls render() with no arguments')
-    assert.notEqual(page[0].render, pane[0].render, 'the page must not be a second panel')
-
-    // 3. the sidebar row next to 技能与工具 / 消息平台
-    const nav = env.registrations.filter((entry) => entry.id === 'nav')
-    assert.equal(nav.length, 1)
-    assert.equal(nav[0].area, 'sidebar.nav')
-    assert.deepEqual(nav[0].data, {
+    // …plus one sidebar shortcut that points straight at that settings page.
+    assert.equal(env.registrations.length, 1, 'exactly one contribution: the sidebar row')
+    const nav = env.registrations[0]
+    assert.equal(nav.id, 'nav')
+    assert.equal(nav.area, 'sidebar.nav')
+    assert.deepEqual(nav.data, {
       codicon: 'eye',
       label: '壁纸引擎',
-      path: '/wallpaper-engine',
+      path: '/settings?tab=plugins&plugin=wallpaper-engine%3Apage',
     })
-    assert.equal(nav[0].render, undefined, 'sidebar.nav is a DATA contribution')
+    assert.equal(nav.render, undefined, 'sidebar.nav is a DATA contribution')
 
-    // Three, paired: pane + route + row. The library modal is NOT one of them
-    // — it is the last child of the panel's own tree (see the comment below).
-    assert.equal(env.registrations.length, 3, 'exactly three: pane + page + nav')
-
-    // and the panel really renders — the heading is on screen. The route's
-    // hand-off has no SDK global here, so it degrades to the panel itself.
+    // and the panel really renders through it — the heading is on screen
     assert.ok(env.container.textContent.includes('壁纸外观'), 'panel heading renders')
 
     // END-TO-END proof lives in its own test below ('打开壁纸库 … renders the
     // dialog'): it needs a second env, and nesting two envs in one test breaks
     // the first one's globals.
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('older host without registerSettingsPage: falls back to pane + route + sidebar row', { skip: SKIP }, async () => {
+  const env = await makeEnv({
+    decorateCtx(ctx) {
+      delete ctx.registerSettingsPage
+    },
+  })
+  try {
+    const pane = env.registrations.filter((entry) => entry.id === 'appearance')
+    assert.equal(pane.length, 1, 'exactly one pane contribution')
+    assert.equal(pane[0].area, 'panes')
+    assert.equal(pane[0].render.length, 0, 'the host calls render() with no arguments')
+    assert.deepEqual(pane[0].data.dock, { pane: 'workspace', pos: 'center', enforce: true })
+
+    const page = env.registrations.filter((entry) => entry.id === 'page')
+    assert.equal(page.length, 1, 'exactly one route contribution')
+    assert.equal(page[0].area, 'routes')
+    assert.equal(page[0].data.path, '/wallpaper-engine')
+
+    const nav = env.registrations.filter((entry) => entry.id === 'nav')
+    assert.equal(nav.length, 1)
+    assert.equal(nav[0].area, 'sidebar.nav')
+    assert.deepEqual(nav[0].data, { codicon: 'eye', label: '壁纸引擎', path: '/wallpaper-engine' })
+
+    assert.equal(env.registrations.length, 3, 'exactly three: pane + page + nav')
+    assert.equal(env.settingsPages.length, 0, 'no native settings page on this host')
+    assert.ok(env.container.textContent.includes('壁纸外观'), 'panel heading renders')
   } finally {
     env.cleanup()
   }
@@ -721,11 +782,12 @@ test('打开壁纸库 click really renders the dialog (the regression that shipp
   }
 })
 
-test('register(): without a picker module only the page + nav row are registered, and it still renders', { skip: SKIP }, async () => {
+test('register(): without a picker module the settings page still registers and renders', { skip: SKIP }, async () => {
   const env = await makeEnv({ picker: 'none' })
   try {
-    assert.equal(env.registrations.length, 3)
-    assert.deepEqual(env.registrations.map((entry) => entry.id), ['appearance', 'page', 'nav'])
+    assert.equal(env.settingsPages.length, 1, 'the settings page is still registered')
+    assert.equal(env.registrations.length, 1, 'the sidebar shortcut is still registered')
+    assert.equal(env.registrations[0].id, 'nav')
     const diag = env.product.weRegDiag()
     assert.equal(diag.pickerMissing, true)
     assert.ok(diag.notes.some((note) => note.indexOf('picker-unavailable') === 0), diag.notes.join('|'))
@@ -769,11 +831,11 @@ test('50-picker on disk: registers the adapter iff wePickerModal exists', { skip
     const hasModal = /function\s+wePickerModal\s*\(/.test(PICKER_SOURCE)
     const diag = env.product.weRegDiag()
     assert.equal(diag.pickerMissing, !hasModal, 'pickerMissing must be the exact inverse of hasModal')
-    // TWO registrations, always: the page and its sidebar row. The modal is a
-    // child of the panel's tree, not a third contribution (that separation is
-    // what broke "打开壁纸库" — see weRegRegisterContributions).
-    assert.equal(env.registrations.length, 3, 'exactly three: pane + page + nav')
-    assert.deepEqual(env.registrations.map((entry) => entry.id), ['appearance', 'page', 'nav'])
+    // ONE settings page + ONE sidebar shortcut. The modal is a child of the
+    // panel's tree, not a second contribution.
+    assert.equal(env.settingsPages.length, 1, 'exactly one settings page')
+    assert.equal(env.registrations.length, 1, 'the sidebar shortcut')
+    assert.equal(env.registrations[0].area, 'sidebar.nav')
     // The DOM proof — the dialog really appears on click — is the end-to-end
     // test above; it needs a rendered env, and this one is deliberately not.
   } finally {
@@ -858,7 +920,8 @@ test('re-enabling brings the layer back (no stale disposed latch)', { skip: SKIP
 })
 
 test('T11 full chain: the panel’s enabled switch removes the layer and restores tokens', { skip: SKIP }, async () => {
-  const env = await makeEnv()
+  // scrim >= 0.5 so the one-time legacy-scrim migration does not fire a PUT first
+  const env = await makeEnv({ config: makeConfig({ scrim: 0.82 }) })
   try {
     assert.ok(env.layerBox(), 'precondition: layer up')
     assert.notEqual(env.sidebarToken(), SEEDED_SIDEBAR, 'precondition: glass applied')
@@ -941,13 +1004,14 @@ test('ctx.onDispose: layer gone, tokens restored, listeners and contributions re
     assert.equal(env.cardToken(), SEEDED_CARD)
     assert.equal(env.listenerCount(), 0, 'no store listeners left')
     assert.equal(env.registrations.length, 0, 'the contribution unregistered')
-    assert.deepEqual(env.removedContributions.sort(), ['appearance', 'nav', 'page'])
+    assert.equal(env.settingsPages.length, 0, 'the settings page unregistered')
+    assert.deepEqual(env.removedContributions.sort(), ['nav', 'page'])
     assert.equal(env.product.weGetState().layer, 'idle')
 
     assert.ok(report, 'teardown reports what it did')
     assert.equal(report.layer, true)
     assert.equal(report.glass, true)
-    assert.equal(report.contributions, 3)
+    assert.equal(report.contributions, 2)
     assert.equal(report.subscription, true)
 
     const diag = env.product.weRegDiag()
@@ -974,6 +1038,149 @@ test('a store notification after dispose cannot resurrect the layer', { skip: SK
     env.setConfig(makeConfig({ enabled: true }))
     assert.equal(env.layerBox(), null)
     assert.equal(env.product.weRegDiag().reconciles >= 1, true)
+  } finally {
+    env.cleanup()
+  }
+})
+
+
+// --------------------------------------------------------------------------- //
+// wallpaper theme colour (35-theme.js)
+// --------------------------------------------------------------------------- //
+
+test('wallpaperTheme + themeSeed: accent only (portal raw + fallback tokens), no glass tint, dispose restores', { skip: SKIP }, async () => {
+  const hadSdk = Object.prototype.hasOwnProperty.call(globalThis, '__HERMES_PLUGIN_SDK__')
+  const prevSdk = globalThis.__HERMES_PLUGIN_SDK__
+  delete globalThis.__HERMES_PLUGIN_SDK__
+  const env = await makeEnv({ config: makeConfig({ wallpaperTheme: true, themeSeed: '#3b82f6' }) })
+  try {
+    const root = env.doc.documentElement
+    const accent = root.style.getPropertyValue('--ui-accent')
+    assert.match(accent, /^#[0-9a-f]{6}$/i, 'fallback accent token is a hex colour')
+    assert.equal(root.style.getPropertyValue('--ui-accent-secondary'), accent)
+    assert.equal(root.style.getPropertyValue('--theme-primary'), accent)
+    assert.equal(root.style.getPropertyValue('--theme-midground'), accent)
+
+    // Portal shell raw accent family — the visible redesign accent colour.
+    assert.equal(root.style.getPropertyValue('--portal-raw-accent'), '#3b82f6')
+    assert.equal(root.style.getPropertyValue('--portal-raw-accent-on'), '#f2f2f2')
+    assert.match(root.style.getPropertyValue('--portal-raw-accent-ink-dark'), /^#[0-9a-f]{6}$/i)
+    assert.match(root.style.getPropertyValue('--portal-raw-accent-ink-light'), /^#[0-9a-f]{6}$/i)
+
+    // ...and NOTHING else moves: no glass base tint, no chrome/veil tint.
+    const base = env.product.weGlassDiag().base
+    assert.notEqual(base.tinted, true, 'the glass base is untouched')
+    assert.equal(root.style.getPropertyValue('--ui-bg-chrome'), '', 'no chrome/veil tint')
+    assert.match(env.sidebarToken(), /^rgba\(/, 'the glass token is still an rgba tint')
+
+    env.react.act(() => {
+      env.product.weGlassApply(env.ctx)
+      env.product.weGlassApply(env.ctx)
+    })
+    assert.equal(root.style.getPropertyValue('--portal-raw-accent'), '#3b82f6', 'idempotent across re-applies')
+
+    env.react.act(() => {
+      env.disposers[0]()
+    })
+    assert.equal(root.style.getPropertyValue('--ui-accent'), '', 'accent token removed on dispose')
+    assert.equal(root.style.getPropertyValue('--theme-primary'), '', 'theme token removed on dispose')
+    assert.equal(root.style.getPropertyValue('--portal-raw-accent'), '', 'portal accent removed on dispose')
+  } finally {
+    env.cleanup()
+    if (hadSdk) globalThis.__HERMES_PLUGIN_SDK__ = prevSdk
+    else delete globalThis.__HERMES_PLUGIN_SDK__
+  }
+})
+
+test('wallpaperTheme via host SDK: setAccentOverride(accent) is used and cleared on dispose', { skip: SKIP }, async () => {
+  const calls = []
+  const prevSdk = globalThis.__HERMES_PLUGIN_SDK__
+  globalThis.__HERMES_PLUGIN_SDK__ = { setAccentOverride: (hex) => calls.push(hex) }
+  const env = await makeEnv({ config: makeConfig({ wallpaperTheme: true, themeSeed: '#3b82f6' }) })
+  try {
+    const root = env.doc.documentElement
+    assert.ok(calls.length >= 1, 'the SDK accent override was set')
+    assert.match(calls[0], /^#[0-9a-f]{6}$/i, 'with a hex accent')
+    assert.equal(root.style.getPropertyValue('--ui-accent'), '', 'the host paints theme tokens; plugin does not')
+    assert.equal(root.style.getPropertyValue('--portal-raw-accent'), '#3b82f6', 'portal accent still written')
+
+    env.react.act(() => {
+      env.disposers[0]()
+    })
+    assert.equal(calls[calls.length - 1], null, 'accent override cleared on dispose')
+    assert.equal(root.style.getPropertyValue('--portal-raw-accent'), '', 'portal accent removed on dispose')
+  } finally {
+    env.cleanup()
+    if (prevSdk === undefined) delete globalThis.__HERMES_PLUGIN_SDK__
+    else globalThis.__HERMES_PLUGIN_SDK__ = prevSdk
+  }
+})
+
+test('wallpaperTheme switch on: GET /theme, save themeSeed, accent applied', { skip: SKIP }, async () => {
+  // Stateful backend: merge each PUT over the previous live config so the first
+  // save (wallpaperTheme=true) is not erased by the second (themeSeed).
+  let live = makeConfig()
+  const env = await makeEnv({
+    rest(requestPath, opts) {
+      if (opts && opts.method === 'PUT') {
+        live = mergePatch(live, opts.body)
+        return { ok: true, config: live, clamped: null }
+      }
+      if (requestPath === '/theme') {
+        return {
+          ok: true,
+          id: 'id-video',
+          source: 'image',
+          dominant: '#224466',
+          accent: '#3b82f6',
+          accentDark: '#7aa7ff',
+          accentLight: '#2456b0',
+          tint: '#35557a',
+          palette: ['#224466', '#3b82f6'],
+        }
+      }
+      if (requestPath === '/config') {
+        return { ok: true, config: live }
+      }
+      if (requestPath.indexOf('/library') === 0) {
+        return makeLibrarySlice([makeItem()])
+      }
+      if (requestPath === '/status') {
+        return { ok: true, mediaOrigin: 'http://127.0.0.1:51234', port: 51234, requests: [] }
+      }
+      return { ok: false, error: 'unexpected ' + requestPath }
+    },
+  })
+  try {
+    assert.equal(env.product.weGetState().config.settings.wallpaperTheme, false)
+    const input = env.query('[data-we-setting="wallpaperTheme"]')
+    assert.ok(input, 'the switch renders')
+    env.click(input)
+    await env.settle()
+    await env.settle()
+    await env.settle()
+
+    assert.ok(env.requests.some((entry) => entry.path === '/theme'), 'GET /theme was requested')
+    const puts = env.putCalls()
+    assert.ok(
+      puts.some((entry) => entry.opts.body.settings && entry.opts.body.settings.wallpaperTheme === true),
+      'the switch itself was saved',
+    )
+    assert.ok(
+      puts.some((entry) => entry.opts.body.settings && entry.opts.body.settings.themeSeed === '#3b82f6'),
+      'the extracted seed was saved',
+    )
+    assert.match(env.doc.documentElement.style.getPropertyValue('--ui-accent'), /^#[0-9a-f]{6}$/i)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('theme off (enabled=false) restores the accent tokens even with a seed saved', { skip: SKIP }, async () => {
+  const env = await makeEnv({ config: makeConfig({ wallpaperTheme: true, themeSeed: '#3b82f6', enabled: false }) })
+  try {
+    const root = env.doc.documentElement
+    assert.equal(root.style.getPropertyValue('--ui-accent'), '', 'no accent while the wallpaper is disabled')
   } finally {
     env.cleanup()
   }

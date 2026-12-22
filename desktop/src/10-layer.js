@@ -54,7 +54,10 @@ const WE_LAYER_CLASS = 'we-layer'
 const WE_LAYER_MEDIA_CLASS = 'we-layer__media'
 /** Theme-coloured floor painted under the wallpaper (`z-index:-2`). */
 const WE_LAYER_BACKDROP_CLASS = 'we-layer__backdrop'
-/** Dark film over the wallpaper (`scrim` setting), a child of the layer root. */
+/** Uniform underlay film: 收信箱/定时任务/资源库 等每页都只套这一层，观感一致。
+ *  Theme-chrome tint ONLY — its density is the `scrim` slider. This film never
+ *  blurs; 模糊 is the separate `壁纸模糊` slider's job (it blurs the media itself).
+ *  2026-12-21 user: 拆开各管一件事，一个滑杆只做一件事。 */
 const WE_LAYER_SCRIM_CLASS = 'we-layer__scrim'
 const WE_LAYER_VIDEO_CLASS = 'we-layer--video'
 const WE_LAYER_IMAGE_CLASS = 'we-layer--image'
@@ -151,6 +154,28 @@ const WE_LAYER_CSS = [
   ':root:has([data-wallpaper-layer]){background-color:transparent !important;background-image:none !important}',
   ':root:has([data-wallpaper-layer]) body{background:transparent !important}',
   ':root:has([data-wallpaper-layer]) [data-contrib-shell],:root:has([data-wallpaper-layer]) [data-slot=sidebar-wrapper]{background-color:transparent !important}',
+  // Portal shell (Hermes ≥ 1.0.7 redesign / `data-shell="portal"`). The window
+  // background there is NOT a flat colour on the shell divs — it is one opaque
+  // ARTWORK stack: canvas painters paint `background: var(--artwork-paint)` and
+  // `background-color: var(--portal-surface-canvas)`, and each frame group
+  // ([data-tree-group]) paints `--artwork-stage-noise` over a `--artwork-veil`
+  // that is 96% opaque. That stack sits ABOVE this plugin's z-index:-1 layer and
+  // hides the wallpaper completely (2026-12-19: 更新到 portal 后壁纸整个被盖住).
+  // Clearing only `background-color` cannot help: `background: var(--artwork-paint)`
+  // is a background-IMAGE whose last layer is an opaque gradient. So the fix is to
+  // neutralise the artwork tokens themselves while a wallpaper is up — every
+  // painter resolves to transparent in one place, and the wallpaper becomes the
+  // window background. The `--ui-*` surface tokens are deliberately left alone:
+  // 30-glass still owns those, so panels keep their glass tint over the wallpaper.
+  ':root:has([data-wallpaper-layer]){--artwork-paint:none !important;--artwork-veil:transparent !important;--artwork-stage-noise:linear-gradient(transparent) !important;--artwork-panel-noise:linear-gradient(transparent) !important;--artwork-over:linear-gradient(transparent) !important;--portal-surface-canvas:transparent !important;--portal-surface-stage:transparent !important;--portal-surface-stage-veil:transparent !important;--portal-surface-stage-veil-conversation:transparent !important;--portal-page-background:transparent !important;--portal-page-sidebar-background:transparent !important;--portal-sidebar-background:transparent !important;--portal-sidebar-panel-background:transparent !important}',
+  // Belt-and-suspenders on the three canvas painters themselves: even if a future
+  // build hard-codes the stack instead of reading the tokens, `background:none`
+  // still clears the opaque gradient image (the token override alone cannot, if
+  // the value were inlined).
+  ':root:has([data-wallpaper-layer]) [data-contrib-shell],:root:has([data-wallpaper-layer]) [data-overlay-surface][data-page-surface],:root:has([data-wallpaper-layer]) [data-slot=page-toolbar]{background:none !important;background-color:transparent !important;background-blend-mode:normal !important}',
+  // The frame groups carry the veiled artwork around/behind the panels; make them
+  // transparent so the wallpaper shows through the frame (panes paint their own).
+  ':root:has([data-wallpaper-layer]) [data-tree-group]:not([data-pane-host],[data-composer-owner]){background:transparent !important}',
   // The surfaces paint from tokens, not from the shell divs: the transcript
   // column and the right sidebar read --ui-chat-surface-background /
   // --ui-sidebar-surface-background (host styles.css :root block maps them to
@@ -171,7 +196,13 @@ const WE_LAYER_CSS = [
   //                       density sliders work;
   //   - engine failed / not started → the marker is absent, the rule forces the
   //                       surfaces transparent so the wallpaper is still visible.
-  ':root:has([data-wallpaper-layer]):not([data-we-glass]){--ui-chat-surface-background:transparent !important;--ui-sidebar-surface-background:transparent !important;--ui-editor-surface-background:transparent !important}',
+  // FORCE the three field tokens transparent on EVERY page — the `:not([data-we-glass])`
+  // guard is gone (2026-12-19). This is what unifies the pages: without it each page
+  // painted its own field at its own opacity over the wallpaper, so 收信箱 / 定时任务
+  // / 资源库 each looked different. Now NO page field paints; the single frosted veil
+  // (see weLayerApplyScrim) is the one uniform backdrop under all of them. Raised
+  // cards / menus keep their own fills; only the base field thins.
+  ':root:has([data-wallpaper-layer]){--ui-chat-surface-background:transparent !important;--ui-sidebar-surface-background:transparent !important;--ui-editor-surface-background:transparent !important}',
   // Chat-only "independent card" (2026-10-22, user request). The chat surface
   // is `div[data-chat-surface]` (host app/chat/index.tsx): `h-full`, no radius,
   // no margin. Inside it `[data-slot="composer-bounds"]` paints the SAME
@@ -457,7 +488,10 @@ function weLayerSettings(state) {
     saturate: weLayerClamp(raw.saturate, 0, 200, 100),
     wallpaperBlur: weLayerClamp(raw.wallpaperBlur, 0, 40, 0),
     wallpaperOpacity: weLayerClamp(raw.wallpaperOpacity, 0, 100, 100),
-    scrim: weLayerClamp(raw.scrim, 0, 0.9, 0.25),
+    // `scrim` (a 0–0.9 fraction) now drives the uniform frosted veil's opacity:
+    // *100 → chrome %. A legacy low value (old "dark film") is migrated up once
+    // by 99-register's weRegMigrateVeilScrim; the default here is the readable one.
+    scrim: weLayerClamp(raw.scrim, 0, 0.9, 0.82),
     // 卡片玻璃. Drives the two composer-material cards (chat surface + the
     // wallpaper panel) through `--we-card-pct` / `--we-card-blur`.
     cardBase: weLayerClamp(raw.cardBase, 0, 100, 45),
@@ -1340,34 +1374,42 @@ function weLayerApplyScrim(s) {
   if (!root) {
     return
   }
-  const alpha = weLayerRound(s.scrim)
-  if (!(alpha > 0)) {
-    if (rt.scrim && rt.scrim.parentNode) {
-      rt.scrim.parentNode.removeChild(rt.scrim)
-    }
-    rt.scrim = null
+  const doc = weLayerDocument()
+  if (!doc) {
     return
   }
-  if (!rt.scrim) {
-    const doc = weLayerDocument()
-    if (!doc) {
-      return
-    }
-    const film = doc.createElement('div')
-    film.className = WE_LAYER_SCRIM_CLASS
-    film.setAttribute('aria-hidden', 'true')
-    film.style.position = 'absolute'
-    film.style.top = '0'
-    film.style.right = '0'
-    film.style.bottom = '0'
-    film.style.left = '0'
-    film.style.zIndex = '1'
-    film.style.pointerEvents = 'none'
-    rt.scrim = film
+  // UNIFORM UNDERLAY FILM (2026-12-19: 收信箱/定时任务/资源库 各页适配不一致 →
+  // 统一成这一层). A child of the layer root at z-index:1, above the wallpaper
+  // media and below all app content. It is a theme-chrome TINT whose density is
+  // the `scrim` setting (0–0.9 → 0–90%); every page's field tokens are forced
+  // transparent above, so this is the one backdrop under all of them. It does NOT
+  // blur: `壁纸模糊` owns blur (2026-12-21 拆开各管一件事).
+  if (!rt.scrim || rt.scrim.ownerDocument !== doc) {
+    const veil = doc.createElement('div')
+    veil.className = WE_LAYER_SCRIM_CLASS
+    veil.setAttribute('aria-hidden', 'true')
+    rt.scrim = veil
   }
-  rt.scrim.style.background = 'rgba(0, 0, 0, ' + alpha + ')'
-  if (rt.scrim.parentNode !== root) {
-    root.appendChild(rt.scrim)
+  const v = rt.scrim
+  v.style.position = 'absolute'
+  v.style.top = '0'
+  v.style.right = '0'
+  v.style.bottom = '0'
+  v.style.left = '0'
+  v.style.zIndex = '1'
+  v.style.pointerEvents = 'none'
+  // Density from `scrim` (a 0–0.9 fraction): *100 → the film's chrome%.
+  const scrimFrac = weLayerClamp(s && s.scrim, 0, 0.9, 0.82)
+  const pct = Math.round(scrimFrac * 100)
+  v.style.background = 'color-mix(in srgb, var(--ui-bg-chrome, #0d1015) ' + pct + '%, transparent)'
+  // 2026-12-21「拆开各管一件事」: this film is TINT ONLY. Blur belongs to the
+  // separate `壁纸模糊` slider (media `filter: blur()`), so the two knobs never
+  // fight and one slider can't secretly do another knob's job. `none` also
+  // clears any blur a previous build left on this node.
+  v.style.webkitBackdropFilter = 'none'
+  v.style.backdropFilter = 'none'
+  if (v.parentNode !== root) {
+    root.appendChild(v)
   }
 }
 
@@ -1404,12 +1446,12 @@ function weLayerApplyCardVars(s) {
   // The card rules in WE_LAYER_CSS are all rooted at `[data-we-card]`, so this
   // attribute — not the stylesheet — is what turns 卡片化 on and off. Absent
   // means the stock full-bleed surfaces.
-  if (typeof root.setAttribute === 'function' && typeof root.removeAttribute === 'function') {
-    if (s.uiCards === false) {
-      root.removeAttribute('data-we-card')
-    } else {
-      root.setAttribute('data-we-card', '1')
-    }
+  // UNIFORM MODE (2026-12-19): the per-page 卡片化 boxes rooted at `[data-we-card]`
+  // are what made 收信箱 / 定时任务 / 资源库 each differ. With one uniform frosted
+  // veil we no longer draw them — the attribute stays OFF, so every page is the
+  // same field. (The panel's own DOM styles itself inline and is unaffected.)
+  if (typeof root.removeAttribute === 'function') {
+    root.removeAttribute('data-we-card')
   }
 }
 

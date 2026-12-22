@@ -76,6 +76,9 @@ const WE_REG_PANE_ID = 'appearance'
  */
 const WE_REG_PAGE_PATH = '/wallpaper-engine'
 
+/** Order of the native Settings ▸ Plugins entry (ascending; ties sort by title). */
+const WE_REG_SETTINGS_ORDER = 50
+
 /* There is no second registration any more: the library modal is the last
  * child of the panel's own tree (40-panel.js), so it is always mounted and
  * always subscribed. See the comment in weRegRegisterContributions. */
@@ -527,16 +530,60 @@ function weRegHandoff(panelRender) {
  */
 function weRegRegisterContributions(ctx) {
   const rt = weRegRuntime
-  if (!ctx || typeof ctx.register !== 'function') {
+  if (!ctx) {
     weRegNote('no-register-surface')
     return 0
   }
   let count = 0
 
-  // 1. the settings panel. `render` MUST be zero-argument: the host calls
-  //    `createElement(render)` with nothing. `weAppearanceExtra(ctx)` closes over
-  //    ctx and returns exactly that function (40-panel.js:1544).
-  if (typeof weAppearanceExtra === 'function') {
+  // 1a. Native plugin settings page: `ctx.registerSettingsPage` puts the panel
+  //     in Settings ▸ Plugins (rail entry + page), the host's own plugin UI.
+  //     This is the preferred path — no workspace pane, no route hand-off.
+  if (typeof ctx.registerSettingsPage === 'function') {
+    if (typeof weAppearanceExtra === 'function') {
+      const render = weAppearanceExtra(ctx, { settingsPage: true })
+      if (typeof render === 'function') {
+        try {
+          const dispose = ctx.registerSettingsPage({
+            id: WE_REG_PAGE_ID,
+            title: '壁纸引擎',
+            icon: 'eye',
+            order: WE_REG_SETTINGS_ORDER,
+            render: render,
+          })
+          if (typeof dispose === 'function') {
+            rt.contributionDisposers.push(dispose)
+          }
+          count += 1
+          // Keep a left-sidebar shortcut. It points straight at this plugin's
+          // native Settings ▸ Plugins page (`?tab=plugins&plugin=<id>:<page>`),
+          // so the click lands in the host's plugin UI instead of a workspace
+          // page — and the row stays visible where the user expects it.
+          if (typeof ctx.register === 'function') {
+            const settingsPath =
+              '/settings?tab=plugins&plugin=' + encodeURIComponent(WE_PLUGIN_ID + ':' + WE_REG_PAGE_ID)
+            const nav = ctx.register({
+              id: WE_REG_NAV_ID,
+              area: 'sidebar.nav',
+              data: { codicon: 'eye', label: '壁纸引擎', path: settingsPath },
+            })
+            if (typeof nav === 'function') {
+              rt.contributionDisposers.push(nav)
+            }
+            count += 1
+          }
+        } catch (error) {
+          weRegNote('settings-page-register-failed:' + weRegText(error))
+        }
+      } else {
+        weRegNote('panel-render-not-a-function')
+      }
+    } else {
+      weRegNote('panel-unavailable')
+    }
+  } else if (typeof ctx.register === 'function' && typeof weAppearanceExtra === 'function') {
+    // 1b. Fallback for hosts WITHOUT `registerSettingsPage`: keep the old pane +
+    //     routes + sidebar row trio so the panel stays reachable.
     const render = weAppearanceExtra(ctx)
     if (typeof render === 'function') {
       try {
@@ -585,7 +632,7 @@ function weRegRegisterContributions(ctx) {
       weRegNote('panel-render-not-a-function')
     }
   } else {
-    weRegNote('panel-unavailable')
+    weRegNote('no-register-surface')
   }
 
   // 2. the library modal — NO separate contribution.
@@ -729,6 +776,16 @@ function weRegTeardown(reason) {
   // 4. glass
   report.glass = weRegStopGlass()
 
+  // 4b. wallpaper theme colour watcher (tokens themselves are restored by
+  //     weGlassStop via weGlassRestore -> weThemeRestore)
+  try {
+    if (typeof weThemeStop === 'function') {
+      weThemeStop()
+    }
+  } catch (error) {
+    weRegNote('theme-stop-failed:' + weRegText(error))
+  }
+
   // 5. plumbing — contribution disposers first, then the store subscription.
   for (const dispose of rt.contributionDisposers) {
     try {
@@ -829,6 +886,14 @@ function weRegRegister(ctx) {
   //    notification, except in the one case that matters: the first reconcile
   //    ran against an empty store and the response body happened to be identical
   //    to it, in which case no notification is emitted.
+  try {
+    if (typeof weThemeStart === 'function') {
+      weThemeStart(ctx)
+    }
+  } catch (error) {
+    weRegNote('theme-start-failed:' + weRegText(error))
+  }
+
   let bootstrapping = false
   try {
     if (typeof weBootstrap === 'function') {
@@ -844,6 +909,7 @@ function weRegRegister(ctx) {
               if (typeof weLayerMarkBootstrapped === 'function') {
                 weLayerMarkBootstrapped()
               }
+              weRegMigrateVeilScrim(rt.ctx || ctx)
             }
           },
           function rejected(error) {
@@ -857,6 +923,39 @@ function weRegRegister(ctx) {
   }
 
   return { contributions, hydrated, initial, bootstrapping }
+}
+
+/**
+ * One-time migration: the old `scrim` was a 0–0.9 black film whose sensible
+ * values were small (0.09–0.25). It now sets the uniform frosted veil's opacity,
+ * where a small value means "almost no veil" — wallpaper full-bleed and text
+ * unreadable. If the stored value is still in the old low range and we have not
+ * migrated yet, bump it ONCE to the readable default and remember we did, so a
+ * user who later picks a low value on purpose is never overridden again.
+ *
+ * @param {*} ctx
+ * @returns {void}
+ */
+function weRegMigrateVeilScrim(ctx) {
+  try {
+    if (!ctx || typeof weSaveConfig !== 'function' || typeof weStorageGet !== 'function' || typeof weStorageSet !== 'function') {
+      return
+    }
+    if (weStorageGet(ctx, 'we.veilMigration.v1', false) === true) {
+      return
+    }
+    const state = typeof weGetState === 'function' ? weGetState() : null
+    const settings = state && state.config && state.config.settings ? state.config.settings : null
+    if (!settings || typeof settings.scrim !== 'number') {
+      return
+    }
+    if (settings.scrim < 0.5) {
+      weSaveConfig(ctx, { settings: { scrim: 0.82 } })
+    }
+    weStorageSet(ctx, 'we.veilMigration.v1', true)
+  } catch (error) {
+    weRegNote('veil-migration-failed:' + weRegText(error))
+  }
 }
 
 /**

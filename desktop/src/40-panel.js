@@ -93,7 +93,7 @@
  * evaluates the concatenated sources inside a TEMPLATE LITERAL, so a ` here
  * would terminate it and every suite would die with a SyntaxError.
  */
-const WE_PANEL_AREA = 'panes'
+const WE_PANEL_AREA = 'settings.plugins'
 
 /** The DOM marker every part of the tree carries. Short and stable so a test (or
  *  a human with DevTools) can find the panel without knowing the area string;
@@ -134,15 +134,15 @@ const WE_PANEL_TRANSITIONS = Object.freeze([
  * @type {ReadonlyArray<WePanelSlider>}
  */
 const WE_PANEL_SLIDERS = Object.freeze([
-  Object.freeze({ field: 'panelBase', label: '外壳浓度', min: 0, max: 100, unit: '' }),
-  Object.freeze({ field: 'cardBase', label: '卡片玻璃', min: 0, max: 100, unit: '' }),
-  Object.freeze({ field: 'overlayBase', label: '浮层透明度', min: 0, max: 100, unit: '' }),
+  // 磨砂浓度放最前：统一磨砂模式下这是唯一影响"壁纸蒙多厚"的项——越高壁纸越淡、
+  // 文字越清晰，越低壁纸越清楚。它替换了原来分散在 外壳/卡片玻璃/浮层/暗膜 上的四档，
+  // 那些在"仅做壁纸、统一垫底"里已不再生效（2026-12-19）。
+  Object.freeze({ field: 'scrim', label: '磨砂浓度', min: 0, max: 90, unit: '%', wire: 'fraction' }),
   Object.freeze({ field: 'wallpaperBlur', label: '壁纸模糊', min: 0, max: 40, unit: 'px' }),
   Object.freeze({ field: 'brightness', label: '亮度', min: 0, max: 200, unit: '%' }),
   Object.freeze({ field: 'contrast', label: '对比度', min: 0, max: 200, unit: '%' }),
   Object.freeze({ field: 'saturate', label: '饱和度', min: 0, max: 200, unit: '%' }),
   Object.freeze({ field: 'wallpaperOpacity', label: '壁纸不透明度', min: 0, max: 100, unit: '' }),
-  Object.freeze({ field: 'scrim', label: '暗膜', min: 0, max: 90, unit: '%', wire: 'fraction' }),
 ])
 
 /** §5.1 kind → 徽标文字. `application`/`unknown` are listed but not playable. */
@@ -861,19 +861,16 @@ function wePanelBoundary(props) {
  * Chinese, short enough for a 22rem pane.
  */
 const WE_PANEL_HINTS = Object.freeze({
-  enabled: '总开关，关掉后壁纸与玻璃效果一起停',
+  enabled: '总开关，关掉后壁纸效果一起停',
   current: '正在使用的壁纸',
+  wallpaperTheme: '从当前壁纸取色，应用到 Hermes 强调色',
   'open-picker': '挑选或更换壁纸',
-  uiCards: '把对话区和页面收进圆角玻璃卡',
-  panelBase: '左侧栏等外围区域的玻璃浓淡',
-  cardBase: '对话卡与页面卡的玻璃厚度',
-  overlayBase: '设置、定时任务这类浮层的透明程度',
-  wallpaperBlur: '壁纸本身的模糊程度',
+  scrim: '蒙版浓淡：越高壁纸越淡、文字越清晰；越低壁纸越清楚。只调浓淡，不影响模糊',
+  wallpaperBlur: '壁纸本身的模糊程度；和上面的磨砂浓度互不牵连',
   brightness: '壁纸亮度',
   contrast: '壁纸对比度',
   saturate: '壁纸色彩浓度',
   wallpaperOpacity: '壁纸整体透明度',
-  scrim: '给壁纸压一层暗膜，让文字更清楚',
   objectFit: '壁纸铺满窗口的方式',
   switchTransition: '换壁纸时的过渡动画',
   sceneLive: '场景类壁纸是否实时渲染',
@@ -1037,11 +1034,13 @@ function wePanelReadoutEl(spec, value) {
  */
 function weAppearancePanel(props) {
   const ctx = props && props.ctx ? props.ctx : null
+  const inSettings = !!(props && props.inSettings)
   const React = wePanelReact()
   const state = weUseStore()
   const settings = wePanelSettings(state)
   const [draft, setDraft] = React.useState({})
   const [rescanning, setRescanning] = React.useState(false)
+  const [themeBusy, setThemeBusy] = React.useState(false)
   const [diag, setDiag] = React.useState({ open: false, loading: false, status: null, error: null })
   // Mirrors of the drag state, written synchronously: two dispatched events in
   // one React batch must still see "a drag is open" / "that drag just closed".
@@ -1230,6 +1229,35 @@ function weAppearancePanel(props) {
     weSet({ pickerOpen: true })
   }
 
+  /** 壁纸主题色开关. Turning it on lets 35-theme's store watcher extract the
+   *  colour once for the current wallpaper (no duplicate request here). */
+  function onWallpaperThemeChange(next) {
+    return onDiscreteChange({ wallpaperTheme: next === true })
+  }
+
+  /** 从壁纸提取: GET /theme → save themeSeed (+ turn the switch on). */
+  function onExtractTheme() {
+    if (themeBusy || typeof weThemeExtract !== 'function') {
+      return Promise.resolve(null)
+    }
+    setThemeBusy(true)
+    return Promise.resolve()
+      .then(function run() {
+        return weThemeExtract(ctx, { enableTheme: true })
+      })
+      .then(
+        function done(result) {
+          setThemeBusy(false)
+          return result
+        },
+        function failed(error) {
+          setThemeBusy(false)
+          weSet({ toast: weFailureToast('主题色提取失败', error) })
+          return { ok: false, error: error }
+        },
+      )
+  }
+
   /** §8.4 重新扫描 — `GET /library?refresh=1`, with a local spinner. */
   function onRescan() {
     if (rescanning) {
@@ -1404,26 +1432,58 @@ function weAppearancePanel(props) {
     ),
   )
 
-  // 卡片化 — gates the inset-card look on the chat surface AND the full-page
-  // views. Above the concentration sliders on purpose: they tune a card that
-  // does not exist while this is off.
+  // 壁纸主题色: 开关 + 当前 seed 色块 + 「从壁纸提取」按钮
+  const themeSeed = typeof settings.themeSeed === 'string' && /^#[0-9a-f]{6}$/i.test(settings.themeSeed) ? settings.themeSeed : ''
+  const themeOn = settings.wallpaperTheme === true
   rows.push(
     wePanelRowEl(
-      'uiCards',
-      '界面卡片化',
-      wePanelSwitchEl({
-        field: 'uiCards',
-        label: '界面卡片化',
-        checked: settings.uiCards !== false,
-        disabled: !enabled,
-        onChange: function onChange(next) {
-          return onDiscreteChange({ uiCards: next })
-        },
-      }),
-      null,
+      'wallpaperTheme',
+      '壁纸主题色',
+      wePanelH(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: '0.5rem', justifySelf: 'start', flexWrap: 'wrap' } },
+        wePanelSwitchEl({
+          field: 'wallpaperTheme',
+          label: '壁纸主题色',
+          checked: themeOn,
+          disabled: !enabled,
+          onChange: onWallpaperThemeChange,
+        }),
+        wePanelH('span', {
+          'data-we-theme-swatch': themeSeed ? 'set' : 'empty',
+          title: themeSeed || '尚未提取主题色',
+          style: {
+            display: 'inline-block',
+            width: '1rem',
+            height: '1rem',
+            borderRadius: '9999px',
+            border: '1px solid rgba(255, 255, 255, 0.28)',
+            background: themeSeed || 'transparent',
+            flex: '0 0 auto',
+          },
+        }),
+        wePanelH(
+          'button',
+          {
+            type: 'button',
+            'data-we-action': 'extract-theme',
+            'data-we-busy': themeBusy ? 'true' : 'false',
+            disabled: themeBusy || !enabled || !current,
+            onClick: onExtractTheme,
+            style: { justifySelf: 'start' },
+          },
+          themeBusy ? '提取中…' : '从壁纸提取',
+        ),
+      ),
+      wePanelH(
+        'span',
+        { 'data-we-theme-seed': themeSeed || 'none', style: WE_PANEL_HINT_STYLE },
+        themeSeed ? themeSeed : '未提取',
+      ),
     ),
   )
 
+  // (2026-12-19) 界面卡片化开关移除：统一磨砂模式下不再画每页卡片，这个开关已无意义。
   for (const spec of WE_PANEL_SLIDERS) {
     const value =
       Object.prototype.hasOwnProperty.call(draft, spec.field) && draft[spec.field] !== undefined
@@ -1654,7 +1714,12 @@ function weAppearancePanel(props) {
       'data-we-area': WE_PANEL_AREA,
       'data-we-state': 'ready',
       'data-we-disabled': enabled ? 'false' : 'true',
-      style: Object.assign({}, WE_PANEL_SECTION_STYLE, wePanelSurfaceStyle(settings), { opacity: enabled ? 1 : 0.6 }),
+      style: Object.assign(
+        {},
+        WE_PANEL_SECTION_STYLE,
+        inSettings ? { background: 'transparent', padding: '0', margin: '0', minHeight: '0' } : wePanelSurfaceStyle(settings),
+        { opacity: enabled ? 1 : 0.6 },
+      ),
     },
     wePanelH('h3', { style: WE_PANEL_HEADING_STYLE }, '壁纸外观'),
     !enabled
@@ -1697,12 +1762,13 @@ function weAppearancePanel(props) {
  * @param {*} ctx
  * @returns {() => *} a zero-argument render function
  */
-function weAppearanceExtra(ctx) {
+function weAppearanceExtra(ctx, options) {
+  const inSettings = !!(options && options.settingsPage)
   return function renderAppearancePanel() {
     return wePanelH(
       wePanelBoundary,
       null,
-      wePanelH(weAppearancePanel, { ctx: ctx }),
+      wePanelH(weAppearancePanel, { ctx: ctx, inSettings: inSettings }),
     )
   }
 }

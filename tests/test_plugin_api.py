@@ -42,6 +42,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -206,6 +207,7 @@ def test_router_exposes_exactly_the_four_documented_routes():
         ("/library", "GET"),
         ("/config", "GET"),
         ("/config", "PUT"),
+        ("/theme", "GET"),
     }
 
 
@@ -911,3 +913,80 @@ def test_t8c_version_2_is_left_alone(build, tmp_path):
     assert doc["version"] == cfg.CONFIG_VERSION
     assert read_config_file(tmp_path)["settings"]["scrim"] == 0.7
     assert not list((tmp_path / "data").glob("config.*-*.json"))
+
+# ---------------------------------------------------------------------------
+# /theme — wallpaper theme colour (never 500s)
+# ---------------------------------------------------------------------------
+
+
+def test_theme_without_a_selection_reports_no_wallpaper(build):
+    api = build()
+
+    response = api.client.get(url("/theme"))
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": False, "id": None, "error": "NO_WALLPAPER"}
+
+
+def test_theme_extracts_colours_for_the_selected_wallpaper(build):
+    api = build(FAKE_STEAM)
+    item = api.client.get(url("/library")).json()["items"][0]
+    put = api.client.put(url("/config"), json={"currentId": item["id"]})
+    assert put.status_code == 200
+
+    response = api.client.get(url("/theme"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["id"] == item["id"]
+    assert body["source"] in ("image", "schemeColor")
+    for key in ("dominant", "accent", "accentDark", "accentLight", "tint"):
+        assert re.fullmatch(r"#[0-9a-f]{6}", body[key]), key
+    assert isinstance(body["palette"], list) and 1 <= len(body["palette"]) <= 6
+
+
+def test_theme_unknown_selection_is_not_found(build):
+    api = build(FAKE_STEAM)
+    api.store.set_current_id("no-such-id")
+
+    response = api.client.get(url("/theme"))
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is False
+    assert response.json()["error"] == "WALLPAPER_NOT_FOUND"
+
+
+def test_theme_never_500s_when_the_scan_explodes(build):
+    class Exploding:
+        def scan(self, **kwargs):  # noqa: ANN003, ANN202
+            raise RuntimeError("scan went sideways")
+
+    api = build(scanner=Exploding())
+    api.store.set_current_id("any-id")
+
+    response = api.client.get(url("/theme"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert body["error"].startswith("SCAN_FAILED")
+
+
+def test_theme_never_500s_when_extraction_explodes(build, monkeypatch):
+    api = build(FAKE_STEAM)
+    item = api.client.get(url("/library")).json()["items"][0]
+    api.client.put(url("/config"), json={"currentId": item["id"]})
+
+    def boom(_item):  # noqa: ANN001, ANN202
+        raise ValueError("decoder died")
+
+    monkeypatch.setattr(plugin_api.theme, "extract_for_item", boom)
+
+    response = api.client.get(url("/theme"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert body["error"].startswith("EXTRACT_FAILED")
+

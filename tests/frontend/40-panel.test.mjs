@@ -45,6 +45,7 @@ const CORE_SOURCE = readFileSync(path.join(SRC, '00-core.js'), 'utf8')
 const LAYER_SOURCE = readFileSync(path.join(SRC, '10-layer.js'), 'utf8')
 const GLASS_SOURCE = readFileSync(path.join(SRC, '30-glass.js'), 'utf8')
 const PANEL_SOURCE = readFileSync(path.join(SRC, '40-panel.js'), 'utf8')
+const THEME_SOURCE = readFileSync(path.join(SRC, '35-theme.js'), 'utf8')
 
 // --------------------------------------------------------------------------- //
 // dev-only dependency resolution (react 19 / react-dom 19 / jsdom 29)
@@ -146,6 +147,12 @@ const SYMBOLS = [
   'wePanelReadoutEl',
   'weAppearancePanel',
   'weAppearanceExtra',
+  // 35-theme (the panel's extract button + glass tint)
+  'weThemeApply',
+  'weThemeRestore',
+  'weThemeExtract',
+  'weThemeDiag',
+  'weThemeSeedOf',
 ]
 
 function loadProduct() {
@@ -163,6 +170,8 @@ ${coreBody}
 ${LAYER_SOURCE}
 
 ${GLASS_SOURCE}
+
+${THEME_SOURCE}
 
 ${PANEL_SOURCE}
 return __names.reduce(function collect(acc, name) { acc[name] = eval(name); return acc }, {})`,
@@ -201,6 +210,8 @@ function makeSettings(overrides = {}) {
     videoVolume: 0,
     pauseOnHidden: true,
     pauseOnBlur: false,
+    wallpaperTheme: false,
+    themeSeed: '',
     sceneLive: true,
     sceneLiveFps: 15,
     switchTransition: 'fade',
@@ -543,15 +554,12 @@ test('slider table: display bounds mirror dashboard/config.py _NUMERIC_RANGES', 
   const product = loadProduct()
   // authoritative values, read off dashboard/config.py
   const expected = {
-    panelBase: [0, 100],
-    cardBase: [0, 100],
-    overlayBase: [0, 100],
+    scrim: [0, 90], // 0.0–0.9 fraction, shown as a percentage
     wallpaperBlur: [0, 40],
     brightness: [0, 200],
     contrast: [0, 200],
     saturate: [0, 200],
     wallpaperOpacity: [0, 100],
-    scrim: [0, 90], // 0.0–0.9 fraction, shown as a percentage
   }
   const fields = product.WE_PANEL_SLIDERS.map((spec) => spec.field)
   assert.deepEqual(fields.sort(), Object.keys(expected).sort(), '§8.4 slider set')
@@ -571,9 +579,9 @@ test('scrim is a fraction on the wire and a 0–90 integer on the slider', { ski
   assert.equal(product.wePanelSliderWire('scrim', 25), 0.25)
   assert.equal(product.wePanelSliderWire('scrim', 100), 0.9, 'clamped to the backend range')
   // identity for every other slider
-  assert.equal(product.wePanelSliderDisplay('panelBase', { panelBase: 55 }), 55)
-  assert.equal(product.wePanelSliderWire('panelBase', 60), 60)
-  assert.equal(product.wePanelSliderWire('cardBase', 5), 5, 'identity: the floor is 0 since 2026-10-22')
+  assert.equal(product.wePanelSliderDisplay('brightness', { brightness: 100 }), 100)
+  assert.equal(product.wePanelSliderWire('brightness', 60), 60)
+  assert.equal(product.wePanelSliderWire('wallpaperBlur', 5), 5, 'identity for every non-fraction slider')
 })
 
 // --------------------------------------------------------------------------- //
@@ -593,16 +601,13 @@ test('every §8.4 row renders, bound to its real settings field', { skip: SKIP }
       'enabled',
       'current',
       'open-picker',
-      'uiCards',
-      'panelBase',
-      'cardBase',
-      'overlayBase',
+      'wallpaperTheme',
+      'scrim',
       'wallpaperBlur',
       'brightness',
       'contrast',
       'saturate',
       'wallpaperOpacity',
-      'scrim',
       'objectFit',
       'switchTransition',
       'sceneLive',
@@ -625,15 +630,21 @@ test('every §8.4 row renders, bound to its real settings field', { skip: SKIP }
     assert.equal(env.query('[data-we-setting="rotation.enabled"]').checked, false)
 
     // sliders: value is display-space, min/max come from the table
-    const expectations = { panelBase: 55, cardBase: 45, wallpaperBlur: 0, brightness: 100, scrim: 25 }
+    const expectations = { wallpaperBlur: 0, brightness: 100, contrast: 100, saturate: 100, wallpaperOpacity: 100, scrim: 25 }
     for (const [field, value] of Object.entries(expectations)) {
       const input = env.query(`[data-we-setting="${field}"]`)
       assert.equal(input.getAttribute('type'), 'range', `${field} is a range`)
       assert.equal(Number(input.value), value, `${field} value`)
-      assert.equal(env.text(`[data-we-readout="${field}"]`), String(value) + (field === 'wallpaperBlur' ? 'px' : field === 'brightness' || field === 'scrim' ? '%' : ''))
+      assert.equal(
+        env.text(`[data-we-readout="${field}"]`),
+        String(value) + (field === 'wallpaperBlur' ? 'px' : field === 'wallpaperOpacity' ? '' : '%'),
+      )
     }
-    assert.equal(env.query('[data-we-setting="cardBase"]').getAttribute('min'), '0', 'cardBase floor 0 (§8.4, 2026-10-22)')
     assert.equal(env.query('[data-we-setting="scrim"]').getAttribute('max'), '90')
+    // 壁纸主题色 row: switch off by default, seed swatch empty, extract button live
+    assert.equal(env.query('[data-we-setting="wallpaperTheme"]').checked, false)
+    assert.equal(env.query('[data-we-theme-swatch]').getAttribute('data-we-theme-swatch'), 'empty')
+    assert.equal(env.query('[data-we-action="extract-theme"]').disabled, false)
 
     // selects: §8.4 labels, wire values under them
     const fit = env.query('[data-we-setting="objectFit"]')
@@ -721,19 +732,19 @@ test('“打开壁纸库” only sets pickerOpen — the modal belongs to 50-pic
 test('slider drag: input events write nothing, pointerup writes exactly once', { skip: SKIP }, async () => {
   const env = await makeEnv()
   try {
-    const slider = env.query('[data-we-setting="panelBase"]')
+    const slider = env.query('[data-we-setting="brightness"]')
     assert.equal(env.putCalls().length, 0)
 
     // three drag steps
-    env.typeInto(slider, 58)
-    env.typeInto(slider, 59)
-    env.typeInto(slider, 60)
+    env.typeInto(slider, 110)
+    env.typeInto(slider, 120)
+    env.typeInto(slider, 130)
     // settle between the drag and the release: a drag that fired a request would
     // land here, so "zero" is asserted against a flushed microtask queue too.
     await env.settle()
     assert.equal(env.requests.length, 0, 'no request while dragging (§8.4)')
-    assert.equal(env.settings().panelBase, 60, 'the store carries the live preview')
-    assert.equal(env.text('[data-we-readout="panelBase"]'), '60')
+    assert.equal(env.settings().brightness, 130, 'the store carries the live preview')
+    assert.equal(env.text('[data-we-readout="brightness"]'), '130%')
 
     // pointermove/pressed noise must not commit either
     env.fire(slider, 'pointermove')
@@ -746,7 +757,7 @@ test('slider drag: input events write nothing, pointerup writes exactly once', {
     const puts = env.putCalls()
     assert.equal(puts.length, 1, 'exactly one PUT on release')
     assert.equal(puts[0].path, '/config')
-    assert.deepEqual(puts[0].opts.body, { settings: { panelBase: 60 } }, 'only the dragged field')
+    assert.deepEqual(puts[0].opts.body, { settings: { brightness: 130 } }, 'only the dragged field')
 
     // pointerup already cleared the drag, so a second release is not a second PUT
     env.fire(slider, 'pointerup')
@@ -814,30 +825,30 @@ test('the release guard makes a double-fire a single PUT', { skip: SKIP }, async
 // --------------------------------------------------------------------------- //
 
 test('the PUT response config overwrites the optimistic store value', { skip: SKIP }, async () => {
-  // Backend echoes a *different* panelBase (42) than the one dragged (60), the
+  // Backend echoes a *different* brightness (42) than the one dragged (130), the
   // way a clamp or a concurrent writer would. The store must end up at 42.
   const env = await makeEnv({
     rest(requestPath, opts) {
       if (opts && opts.method === 'PUT') {
         return {
           ok: true,
-          config: makeConfig({ panelBase: 42 }),
-          clamped: { panelBase: [60, 42] },
+          config: makeConfig({ brightness: 42 }),
+          clamped: { brightness: [130, 42] },
         }
       }
       return { ok: false, error: 'unexpected ' + requestPath }
     },
   })
   try {
-    const slider = env.query('[data-we-setting="panelBase"]')
-    env.typeInto(slider, 60)
+    const slider = env.query('[data-we-setting="brightness"]')
+    env.typeInto(slider, 130)
     env.fire(slider, 'pointerup')
     // before the response lands the store holds the optimistic preview
-    assert.equal(env.settings().panelBase, 60)
+    assert.equal(env.settings().brightness, 130)
 
     await env.settle()
-    assert.equal(env.settings().panelBase, 42, 'the response document wins over the optimistic value')
-    assert.equal(env.text('[data-we-readout="panelBase"]'), '42', 'the UI follows the store, not the draft')
+    assert.equal(env.settings().brightness, 42, 'the response document wins over the optimistic value')
+    assert.equal(env.text('[data-we-readout="brightness"]'), '42%', 'the UI follows the store, not the draft')
     assert.equal(env.putCalls().length, 1)
     // the clamp receipt becomes a toast (00-core behaviour, surfaced by the panel)
     assert.match(env.product.weGetState().toast.text, /允许范围/)
@@ -870,23 +881,44 @@ test('a failed PUT restores the confirmed document instead of keeping the draft'
   }
 })
 
-test('界面卡片化 switch puts the boolean and greys the card sliders with the rest', { skip: SKIP }, async () => {
-  const env = await makeEnv()
+test('壁纸主题色 switch writes the boolean; the extract button requests /theme', { skip: SKIP }, async () => {
+  const env = await makeEnv({
+    rest(requestPath, opts) {
+      if (opts && opts.method === 'PUT') {
+        return { ok: true, config: makeConfig({ themeSeed: '#ff8800', wallpaperTheme: true }), clamped: null }
+      }
+      if (requestPath === '/theme') {
+        return { ok: true, id: 'id-video', accent: '#ff8800', accentDark: '#ffb24d', accentLight: '#b35f00' }
+      }
+      return { ok: false, error: 'unexpected ' + requestPath }
+    },
+  })
   try {
-    const input = env.query('[data-we-setting="uiCards"]')
-    assert.ok(input, 'the 卡片化 row exists')
+    const input = env.query('[data-we-setting="wallpaperTheme"]')
+    assert.ok(input, 'the 壁纸主题色 row exists')
     assert.equal(input.getAttribute('role'), 'switch')
-    assert.equal(input.checked, true, 'cards are on by default')
+    assert.equal(input.checked, false, 'off by default')
 
     env.click(input)
     await env.settle()
     const puts = env.putCalls()
     assert.equal(puts.length, 1)
-    assert.deepEqual(puts[0].opts.body, { settings: { uiCards: false } }, 'a boolean write, nothing else')
+    assert.deepEqual(puts[0].opts.body, { settings: { wallpaperTheme: true } }, 'a boolean write, nothing else')
 
-    // it is a settings control like any other: disabled wallpaper greys it
+    // The extract button asks GET /theme and saves the returned seed with the
+    // switch on — one request each, no duplicate PUT from the panel.
     await env.settle()
-    assert.equal(input.disabled, false)
+    const button = env.query('[data-we-action="extract-theme"]')
+    assert.equal(button.disabled, false)
+    env.click(button)
+    await env.settle()
+    await env.settle()
+    assert.ok(env.requests.some((entry) => entry.path === '/theme'), 'GET /theme was requested')
+    assert.ok(
+      env.putCalls().some((entry) => entry.opts.body.settings && entry.opts.body.settings.themeSeed === '#ff8800'),
+      'themeSeed was saved',
+    )
+    assert.equal(env.query('[data-we-theme-swatch]').getAttribute('data-we-theme-swatch'), 'set')
   } finally {
     await env.destroy()
   }
@@ -982,12 +1014,11 @@ test('enabled=false greys every settings control but keeps them visible', { skip
     assert.ok(env.query('[data-we-disabled-note]'), 'the reason is stated')
 
     // still visible
-    assert.equal(env.queryAll('[data-we-row]').length, 20)
+    assert.equal(env.queryAll('[data-we-row]').length, 17)
 
     // every settings control is disabled…
     for (const field of [
-      'panelBase',
-      'cardBase',
+      'wallpaperTheme',
       'wallpaperBlur',
       'brightness',
       'contrast',
@@ -1014,7 +1045,7 @@ test('enabled=false greys every settings control but keeps them visible', { skip
     }
 
     // a disabled slider cannot start a drag, so no request is possible
-    const slider = env.query('[data-we-setting="panelBase"]')
+    const slider = env.query('[data-we-setting="brightness"]')
     env.fire(slider, 'input')
     env.fire(slider, 'pointerup')
     assert.equal(env.requests.length, 0)
@@ -1054,7 +1085,7 @@ test('enabled toggle drives 30-glass and 10-layer through their own APIs', { ski
     assert.match(
       root.style.getPropertyValue('--ui-bg-sidebar'),
       /^rgba\(/,
-      'the shell token is covered again at panelBase=55 — 30-glass wrote it, not the panel',
+      'the shell token is covered again — 30-glass wrote it, not the panel',
     )
     assert.ok(env.product.weLayerState().nodes.length >= 1, 're-enabling brings the layer back')
     assert.equal(env.putCalls().length, 2)
@@ -1075,7 +1106,7 @@ test('scene controls grey out when the library holds no scene wallpaper', { skip
     assert.equal(noScene.query('[data-we-scene-note="missing"]') !== null, true, 'the reason is shown')
     // nothing else got disabled by accident
     assert.equal(noScene.query('[data-we-setting="pauseOnHidden"]').disabled, false)
-    assert.equal(noScene.query('[data-we-setting="panelBase"]').disabled, false)
+    assert.equal(noScene.query('[data-we-setting="brightness"]').disabled, false)
   } finally {
     await noScene.destroy()
   }
@@ -1316,35 +1347,45 @@ test('helpers: scene detection, fps snapping, rotation defaults, labels', { skip
 // on the wallpaper (2026-10-22 UI report)
 // --------------------------------------------------------------------------- //
 
-test('界面卡片化 off makes the panel itself full-bleed too', { skip: SKIP }, async () => {
-  const env = await makeEnv({ config: makeConfig({ uiCards: false }) })
+test('settings-page mode renders flat (no inset card); the pane fallback keeps its card', { skip: SKIP }, async () => {
+  const env = await makeEnv()
   try {
     const panel = env.query('[data-we-panel="appearance"]')
     const style = panel.style
-    assert.equal(style.borderRadius, '0px', 'no rounded card when cards are off')
-    assert.equal(style.margin, '0px', 'no inset either')
-    assert.equal(style.borderStyle, 'none')
-    assert.equal(style.background, 'transparent')
-    // …and back on is the card again
-    env.query('[data-we-setting="uiCards"]').click()
-    await env.settle()
-    const after = env.query('[data-we-panel="appearance"]').style
-    assert.equal(after.borderRadius, '0.875rem', 'the switch re-dresses it')
+    assert.equal(style.borderRadius, '0.875rem', 'default (pane fallback) is the inset card')
+    assert.match(style.background, /composer-fill/)
   } finally {
     await env.destroy()
+  }
+  const plain = await makeEnv({ render: false })
+  try {
+    const react = DEPS.react
+    const renderSettings = plain.product.weAppearanceExtra(plain.ctx, { settingsPage: true })
+    const root = DEPS.createRoot(plain.container)
+    react.act(() => {
+      root.render(react.createElement(renderSettings))
+    })
+    const panel = plain.query('[data-we-panel="appearance"]')
+    assert.ok(panel, 'the settings page renders the panel')
+    assert.equal(panel.style.background, 'transparent', 'no card inside the native settings page')
+    assert.equal(panel.style.borderRadius, '')
+    assert.equal(panel.style.margin, '0px')
+    react.act(() => root.unmount())
+  } finally {
+    await plain.destroy()
   }
 })
 
 test('every settings row explains itself in 括号 for the user', { skip: SKIP }, async () => {
   const env = await makeEnv()
   try {
-    for (const row of ['enabled', 'uiCards', 'cardBase', 'overlayBase', 'scrim', 'rotation']) {
+    for (const row of ['enabled', 'wallpaperTheme', 'scrim', 'wallpaperBlur', 'rotation']) {
       const el = env.query('[data-we-row="' + row + '"]')
       assert.ok(el, row + ' row renders')
       assert.match(el.textContent, /（[^）]+）/, row + ' must carry a 括号说明')
     }
-    // the hint is display-only: the switch keeps the bare accessible name
-    assert.equal(env.query('[data-we-setting="overlayBase"]').getAttribute('aria-label'), '浮层透明度')
+    // the hint is display-only: the control keeps the bare accessible name
+    assert.equal(env.query('[data-we-setting="scrim"]').getAttribute('aria-label'), '磨砂浓度')
   } finally {
     await env.destroy()
   }

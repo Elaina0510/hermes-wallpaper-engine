@@ -311,7 +311,9 @@ def test_pytest_baseline_reads_as_a_dated_measurement(readme_text: str) -> None:
     quoted = re.search(r"本机实测（(\d{4}-\d{2}-\d{2})）：`(\d+) passed, (\d+) skipped`", readme_text)
     assert quoted, "the pytest baseline must be written as 本机实测（YYYY-MM-DD）：`N passed, M skipped`"
     passed, skipped = int(quoted.group(2)), int(quoted.group(3))
-    assert skipped == 4, f"quoted skip count {skipped} disagrees with the recorded 4"
+    # 2026-12-22: 4 Windows symlink-privilege skips + 1 environment-dependent
+    # README-state skip (plugins.enabled now present on this machine).
+    assert skipped == 5, f"quoted skip count {skipped} disagrees with the recorded 5"
 
     # The total is decomposed in the same sentence: "<N> 条是本文自检 … 产品套件本体为 <M>".
     # Both halves are checked, so adding a test here without touching the README fails.
