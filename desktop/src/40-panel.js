@@ -1046,6 +1046,56 @@ function weAppearancePanel(props) {
   // one React batch must still see "a drag is open" / "that drag just closed".
   const dragRef = React.useRef({})
   const baseRef = React.useRef(null)
+  // The settings page is the host's full-page overlay. Its surface carries
+  // `:root[data-hermes-clear] [data-overlay-surface]{background:rgba(0,0,0,.55)!
+  // important; backdrop-filter:blur(8px)!important}` — a dark, blurred scrim that
+  // sits OVER the wallpaper, so the panel read as 「多了一层底层的面板，更不透明了」
+  // and the wallpaper was permanently blurred no matter what 壁纸模糊 said. That
+  // rule lives in a host cascade LAYER, so no stylesheet of ours can beat it (a
+  // layered !important outranks an unlayered one) — only an INLINE !important can.
+  // So while this panel is mounted inside an overlay, clear the scrim inline and
+  // restore the exact prior inline values on unmount. Scoped to our panel: when it
+  // is not showing, the host overlay keeps its normal scrim.
+  const rootRef = React.useRef(null)
+  const hasConfig = !!(state && state.config)
+  React.useEffect(
+    function clearOverlayScrim() {
+      if (!inSettings || !hasConfig) {
+        return undefined
+      }
+      const node = rootRef.current
+      if (!node || typeof node.closest !== 'function') {
+        return undefined
+      }
+      const overlay = node.closest('[data-overlay-surface]')
+      if (!overlay || !overlay.style || typeof overlay.style.setProperty !== 'function') {
+        return undefined
+      }
+      const keys = ['background', 'background-color', 'backdrop-filter', '-webkit-backdrop-filter']
+      const saved = []
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i]
+        saved.push([k, overlay.style.getPropertyValue(k), overlay.style.getPropertyPriority(k)])
+      }
+      overlay.style.setProperty('background', 'transparent', 'important')
+      overlay.style.setProperty('background-color', 'transparent', 'important')
+      overlay.style.setProperty('backdrop-filter', 'none', 'important')
+      overlay.style.setProperty('-webkit-backdrop-filter', 'none', 'important')
+      return function restoreOverlayScrim() {
+        for (let i = 0; i < saved.length; i += 1) {
+          const k = saved[i][0]
+          const madeValue = saved[i][1]
+          const madePriority = saved[i][2]
+          if (madeValue) {
+            overlay.style.setProperty(k, madeValue, madePriority)
+          } else {
+            overlay.style.removeProperty(k)
+          }
+        }
+      }
+    },
+    [inSettings, hasConfig],
+  )
 
   const enabled = wePanelEnabled(settings)
   const hasScene = wePanelHasScene(state)
@@ -1714,6 +1764,7 @@ function weAppearancePanel(props) {
       'data-we-area': WE_PANEL_AREA,
       'data-we-state': 'ready',
       'data-we-disabled': enabled ? 'false' : 'true',
+      ref: rootRef,
       style: Object.assign(
         {},
         WE_PANEL_SECTION_STYLE,
